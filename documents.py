@@ -115,9 +115,24 @@ def crop_to_content(img, margin: int = 20):
                      min(box[2] + margin, img.width), min(box[3] + margin, img.height)))
 
 
+MAX_IMAGE_BYTES = 400_000  # the school server's proxy rejects larger requests (HTTP 413)
+
+
 def _png(img) -> bytes:
+    """PNG for clean pages (small and sharp). A noisy photo makes a large PNG that the school
+    server rejects (HTTP 413 Request Entity Too Large), so a page above MAX_IMAGE_BYTES is sent
+    as JPEG, downscaled step by step until it fits."""
     buf = io.BytesIO()
     img.save(buf, format="PNG")
+    if buf.tell() <= MAX_IMAGE_BYTES:
+        return buf.getvalue()
+    rgb = img.convert("RGB")
+    for scale in (1.0, 0.85, 0.7, 0.55):
+        frame = rgb if scale == 1.0 else rgb.resize((int(rgb.width * scale), int(rgb.height * scale)))
+        buf = io.BytesIO()
+        frame.save(buf, format="JPEG", quality=85)
+        if buf.tell() <= MAX_IMAGE_BYTES:
+            break
     return buf.getvalue()
 
 

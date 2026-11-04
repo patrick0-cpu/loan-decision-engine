@@ -319,15 +319,17 @@ step reads what earlier steps saved in the database and writes its own results t
 | Documents | files in `uploads/<application_id>/`; path, SHA-256 and page count in `documents` |
 | Extracted fields and the computed annual income | `extracted_fields` (newest row per field is current) |
 | Calculations, flags, risk score | `calculations`, `flags`, `risk_scores` |
-| The Coordinator's answer and the validation result | `audit_log` (`recommendation written`, `output_validation`) |
+| The input snapshot the decision reads | `snapshots` (data and hash) |
+| The decision's answer and the validation result | `audit_log` (`decision recorded`, `output_validation`), Kev's scores in `kev_judgments` |
 | Recommendation and review marking | `recommendations` |
 
-**How progress and errors are tracked.** `applications.status` is `submitted` while a run is in
-progress and becomes `in_review` at the gatekeeper (or `stopped_incomplete` at step 1).
+**How progress and errors are tracked.** `applications.status` is `processing` while a run is in
+progress and becomes `in_review` at the gatekeeper (or `stopped_incomplete` at step 1), always
+through the state machine.
 `applications.current_step` is saved as each step starts, so it shows where a run stopped. Every
 step commits its results together with an `audit_log` row as soon as it finishes; every LLM
-call, tool call and failure (`LLM steps skipped`, `pattern review failed`, `coordinator failed`)
-is also an audit row.
+call, Kev request, tool call and failure (`LLM steps skipped`, `kev request` with its error,
+`vision fallback`, `left for the officer`) is also an audit row, with the run's `run_id`.
 
 **What happens when a run stops partway.** Steps that finished stay saved, with their files and
 audit rows. A step that was cut off saves nothing (its results and audit rows are written in one
@@ -864,9 +866,11 @@ correlations so the effect stays visible.
 writes Markdown and JSON results to `eval/results/<date>/` (see [`eval/README.md`](eval/README.md)).
 Interpretations are drafts for the team to review.
 
-### Test cases
+### Test cases (Milestone 2)
 
-The three cases the Milestone 2 requirement asks for come first.
+These Milestone 2 results were produced with the Milestone 2 workflow (vision Document Reader,
+pattern review, tool-calling Coordinator) and are kept as they were measured; the Milestone 3
+results follow. The three cases the Milestone 2 requirement asks for come first.
 
 | Case | Requirement | Expected | Actual (2026-10-12, `qwen3.5:35b`) | Result |
 |---|---|---|---|---|
@@ -925,6 +929,41 @@ one untimed warm-up call per model ([`speed_test.md`](eval/results/2026-11-04/sp
 **Kev is faster, by 15 times on the median.** Queue priority scoring (Kev, two questions) took a
 median of 2.46 s per case. The two modes' recommendations agreed on 14 of 20 snapshots. By the
 team's decision rule, Kev is therefore the only official decision mode.
+
+### Phase 3 comparisons (Part K)
+
+`eval/compare_m3.py`, same inputs for each method, on a database copy
+([`compare_m3.md`](eval/results/2026-11-04/compare_m3.md)).
+
+**Extraction** (all 50 documents of S01 to S25, including the new layouts and the two photos):
+
+| Method | Documents | Fields correct | Median s per document | Slowest s |
+|---|---|---|---|---|
+| Text layer (PDFs) | 48 | 240/240 | 0.013 | 0.085 |
+| OCR (RapidOCR, every document) | 50 | 250/250 | 2.0 | 4.6 |
+| Qwen vision (every field) | 50 | 250/250 | 3.4 | 4.2 |
+
+Documents needing the officer: 0 of 50 with the chain alone (`no_llm`) and 0 of 50 with the
+fallback (`hybrid`). The text layer is about 250 times faster than vision at the same accuracy
+on these documents. The first run found a real bug: vision failed on both photos (HTTP 413 from
+the school server's proxy for an 896 KB PNG); large pages are now sent as JPEG under 400 KB, and
+the table is from the run after the fix.
+
+**Decision modes** (the same 20 snapshots, S01 to S20):
+
+| Mode | Validation passed | Planted mismatches not approved | Median s | Calls | Input / output tokens | approve / deny / refer |
+|---|---|---|---|---|---|---|
+| B: Kev 4B (official) | 20/20 | 5/5 | 2.88 | 20 | 86,919 / 0 | 7 / 12 / 1 |
+| A: Qwen, case summary | 20/20 | 5/5 | 39.16 | 20 | 118,255 / 3,826 | 4 / 9 / 7 |
+| A-tools: Coordinator over the snapshot | 16/20 | 5/5 | 11.18 | 60 | 131,008 / 12,271 | 3 / 6 / 11 |
+
+Agreement: B vs A 14/20, B vs A-tools 10/20, A vs A-tools 14/20. Kev is the most decisive (one
+`refer` in 20), the Coordinator the most cautious (11). Every mode kept all 5 planted mismatches
+from being recommended for approval. The explanations are exported without labels for the team
+to rate blind: `explanations_blind.csv` (60 explanations; the key is in `explanations_key.json`).
+Interpretation for the team (draft): Kev's speed comes with more firm `deny` recommendations on
+cases the other modes refer (S01, S02, S08, S11), which the officer and, on disagreement, the
+senior officer still decide.
 
 ### query_data accuracy
 
@@ -1047,16 +1086,40 @@ from that script.
 | 9 Review Gatekeeper | The decision records, flags, `needs_review` markers, confidence | `gatekeeper`, `_recommendation_row`; then `queue_priority.score_case` | `recommendations` (official and shadow, `mode`, `snapshot_hash`); `status = in_review` or `escalated`; audit `gatekeeper`; priority `kev_judgments` | Every case goes to the officer; without a usable answer the recommendation is `refer`. Kev down for priority: logged, the queue orders by rules |
 | 10 Loan officer review | Everything above, the documents (hash-checked), the officer's name | Verify or correct fields; optionally Re-run checks; decide | `extracted_fields.verified_by_human`; `officer_reviews` (decision, reason codes, notes); `status = approved / denied / pending_applicant`; audit rows `human:<name>` | Name always required; deny needs a reason code; a decision is refused if the case is no longer in review |
 
+## What changed since Milestone 2
+
+| Change | Reason |
+|---|---|
+| The dashboard records **events**; a separate **worker** runs the workflow and every action | Long LLM steps no longer run in a browser session, a closed tab or crash loses nothing, and the dashboard can never perform an external action by accident (rule 16) |
+| A **state machine** owns every status change | An event that doesn't fit the case's state (a late decision, a second approval) is rejected and logged instead of silently overwriting the status |
+| **Approvals bound to a content hash and an expiry**, a second approval above $25,000, escalation rules, two roles | The officer approves exactly what will be sent; a re-run or an edit invalidates the approval; risky cases get a second person |
+| **Outbox with idempotency keys**, lookup before retry, simulated notice service and core banking | Booking a loan and sending a notice happen exactly once even with duplicates, timeouts and lost confirmations |
+| **Operations page**: monitor, interventions, run timeline | Work waiting for people is visible by urgency, and an operator can pause, cancel or retry without touching the database |
+| **Text layer and OCR before vision** (RapidOCR, local) | Reading the printed text is exact, fast and free; vision now reads only what code can't (measured in Part K) |
+| **Consistency checks in code** replace the LLM pattern review | Deposits, pay frequency and employer name are checkable by code with stated tolerances; the pattern review was the slowest step and once timed out |
+| **Input snapshot and case summary**; the decision reads only those | Both decision modes start from the same hashed facts, and approvals bind to that hash |
+| **Kev 4B as the only official decision mode**; Qwen Mode A and the tool-calling Coordinator kept for evaluation and shadow mode | Kev was 15 times faster on the decision step (median 2.9 s vs 43.4 s) and runs locally; the team's rule makes the faster mode official |
+| **Kev orders the review queue within rule tiers**, with aging and a rule fallback | Urgent work comes first by rule; among equals, conflicting or delay-sensitive cases come first; no case waits forever |
+| **`query_data`** replaces `portfolio_stats` | The assistant can answer many more data questions while the model still never writes SQL |
+| **Run ids, token counts, optional Phoenix tracing** | Any run can be reconstructed and its cost measured; traces match audit rows by trace id |
+| **New samples S21 to S25** (other layouts, photo-like images); the originals unchanged and committed | The extraction chain had to be tested beyond one clean layout without invalidating earlier results |
+
 ## Design decision records
 
 | Decision | Rationale | Alternative | Trade-off | Evidence |
 |---|---|---|---|---|
 | **Model variant c** (8 features, no interactions) instead of variant a | One readable term per feature, and no features that act as stand-ins for age | Variant a: EBM defaults, 10 features, 30 interaction terms | AUC 0.9204 vs 0.9413 (−0.021), Brier 0.1108 vs 0.0937, accuracy 84.3% vs 86.7%; lowest fairness ratio 0.928 vs 0.939 | Same split (17,713 / 4,429 loans, `random_state=42`). Judged by: the phase 2 rule (simplest variant within 0.01 AUC of the best, no ratio below 0.8 for groups of 100+) picked a; the team overrode it for interpretability and age-proxy removal, accepting the AUC cost |
-| **Crop page images to their content** before the Document Reader | The server downscales large images, so small print on mostly blank pages became unreadable | Send full rendered pages | A little image processing per page; nothing measurable lost | Same 40 documents: field accuracy 145/200 (72.5%) on full pages vs 200/200 (100%) cropped; page accuracy 75% vs 100%. Judged by: field accuracy against the answer key |
-| **`qwen3.5:35b`** as the active model instead of `qwen3.5:latest` | The smaller model is preferred only when it is not worse; on 20 samples it was worse on validation | `qwen3.5:latest` (smaller) | Larger model, but on this server it was also faster (38 s vs 113 s per application); it raised one false pattern warning in 15 clean samples | Same 20 samples, full workflow: extraction 200/200 both, planted mismatches 5/5 both, false mismatch flags 0/15 both, validation 20/20 vs 17/19. Judged by: the E10 rule (smaller model only if within 5 points on extraction and validation and catching at least as many mismatches); `latest` was 10.5 points lower on validation. This reversed an earlier one-sample choice |
+| **Crop page images to their content** before the vision reader (updated: vision is now only the fallback) | The server downscales large images, so small print on mostly blank pages became unreadable | Send full rendered pages | A little image processing per page; nothing measurable lost | Same 40 documents: field accuracy 145/200 (72.5%) on full pages vs 200/200 (100%) cropped; page accuracy 75% vs 100%. Judged by: field accuracy against the answer key. Still applies to every vision fallback call |
+| **`qwen3.5:35b`** as the active model instead of `qwen3.5:latest` (updated: it now serves the vision fallback, the chat assistant and the shadow Mode A, not the official decision) | The smaller model is preferred only when it is not worse; on 20 samples it was worse on validation | `qwen3.5:latest` (smaller) | Larger model, but on this server it was also faster (38 s vs 113 s per application); it raised one false pattern warning in 15 clean samples | Same 20 samples, full workflow: extraction 200/200 both, planted mismatches 5/5 both, false mismatch flags 0/15 both, validation 20/20 vs 17/19. Judged by: the E10 rule (smaller model only if within 5 points on extraction and validation and catching at least as many mismatches); `latest` was 10.5 points lower on validation. This reversed an earlier one-sample choice |
 | **Remove the previous-default rows and column** from training | All 22,858 applicants with a previous default are labelled repaid, an artifact of the synthetic data; kept, the model would learn that a previous default lowers risk | Train on all 45,000 rows with the column | Half the data is unused for training; prior defaulters are handled by a critical rule instead of the model | Default rate in those rows: 0.0%; cleaned rows: 22,142, default rate 45.2%. Judged by: the target check and the dataset analysis |
-| **Numbers only from code, never from the LLM** | A lending explanation must not contain a number the system didn't compute or read | Trust the LLM's text | Some correct-but-rephrased answers fail and get marked; descriptions of numbers are not checked, only the numbers | Step 8 number check: unit tests reject 55% and 91% when no tool returned them and accept rounding (0.1975 as 19.75%); all 11 numbers in the S04 run's explanation were traced to tool results and it passed. Judged by: `validation.unsupported_numbers` |
-| **Fixed workflow, model chooses tools only inside step 7** | Predictable order and a complete audit trail | An agent that decides which steps to run | Less flexibility; any new check is a code change | Every run's audit log lists the same steps in the same order; interrupted runs resume with no step repeated (Step 2 test) |
+| **Numbers only from code, never from a model** (updated for the snapshot and Kev) | A lending explanation must not contain a number the system didn't compute or read | Trust the model's text | Some correct-but-rephrased answers fail and get marked; descriptions of numbers are not checked, only the numbers | Step 8 now traces numbers to the snapshot (and Kev's scores); Kev's explanation is a template filled by code, so its numbers are correct by construction. On the 20 snapshots: validation passed for Kev 20/20, Mode A 20/20, A-tools 16/20 (Part K). Judged by: `validation.unsupported_numbers` |
+| **Fixed workflow; no model chooses tools in the official path** (updated: the Coordinator's tool loop is now evaluation only) | Predictable order and a complete audit trail | An agent that decides which steps to run | Less flexibility; any new check is a code change | Every run's audit log lists the same steps in the same order; the interrupted-and-resumed case completed no step twice (Milestone 3 case 6) |
+| **Kev 4B as the only official decision mode** (new) | The decision step is a fixed judgment on known facts, which a small local judgment model answers in seconds; the team's rule: if Kev is faster, Kev is the only official mode | Qwen with the case summary (Mode A), or the tool-calling Coordinator (A-tools) | Kev writes no text, so its explanation is a template; when Kev is down there is no backup (refer, `KEV_UNAVAILABLE`); Kev and Qwen disagree on some cases | Speed test on the same 20 snapshots: median 2.89 s vs 43.43 s (15 times faster), slowest 3.32 s vs 76.46 s. Part K: planted mismatches not approved, Kev 5/5, Mode A 5/5, A-tools 5/5; agreement 14/20 (B vs A). Judged by: the team's speed rule; the quality figures are reported for the team |
+| **The decision reads only the case summary of a hashed snapshot** (new), instead of tools reading the database | Both modes, and every approval, start from the same facts; a re-run changes the hash and voids earlier approvals | Tool calling over live tables (Milestone 2) | The snapshot is larger than what a model asks for; a fact missing from the summary can't be used | Both shadow records of a case store the same snapshot hash (H4 test); A-tools on the snapshot used 60 LLM calls on 20 cases vs 20 for Mode A, median 11.18 s vs 39.16 s. Judged by: Part K |
+| **Text layer and OCR first, vision only as the fallback** (new) | Printed text read by code is exact, fast and free; the LLM is needed only where code fails | Qwen vision on every document (Milestone 2) | A parser per document type, which a new layout can break (then the fallback or the officer takes over) | All 50 documents of S01 to S25: text layer 240/240 fields, median 0.013 s per document; OCR 250/250, median 2.005 s; Qwen vision 250/250, median 3.433 s; documents needing the officer: 0/50 with the chain alone. Judged by: field accuracy against the answer keys (Part K) |
+| **Outbox with idempotency keys and lookup before retry** (new) | An external action must happen exactly once, even if the worker dies mid-send or the confirmation is lost | Send directly from the decision handler and retry on error | One more table and a worker step; actions happen seconds after approval, not instantly | Milestone 3 cases: duplicate approval event → 1 loan; lost confirmation with the worker killed → 1 lookup, 1 loan, outbox `confirmed`; 3 failed sends → `failed`, Retry with the same key → 1 loan. Judged by: receiver counts |
+| **Approvals bound to a content hash and an expiry, re-checked at execution** (new) | The officer must approve exactly what is sent, and an old approval must not run later | Approve the case, then send whatever the case holds when the worker runs | A re-run or edit forces a new approval; an approval expires after 72 h | Timeout case: an approval not executed in time was never executed, even after sending resumed (0 effects); a stale content hash was rejected (D2 test). Judged by: receiver counts and the state machine log |
+| **Kev orders the queue only within rule tiers** (new) | Rules decide urgency that must never be outranked (failed actions, expiring approvals, overdue cases); Kev only orders equals | Order everything by Kev's score, or only by time waiting | Needs a Kev call per new snapshot (median 2.46 s); with any unscored case the whole queue falls back to rules | H5 test: S04 (0.84) above S06 (0.41) in one tier; an expiring approval on the lowest score (0.36) first; Kev stopped → "ordered by rules"; a refresh made no Kev call. Judged by: the H5 test |
 
 ## Rules and thresholds
 
@@ -1093,18 +1156,56 @@ python load_data.py                          # once: loads 45,000 rows into loan
 python train_ebm.py --check                  # confirm loan_status = 1 means default
 python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
 python make_samples.py --only-new            # samples/ is committed; this rewrites only S21 onward
-python eval/run_cases.py                     # evaluation cases on a database copy (eval/results/)
-python eval/run_m3_cases.py                  # Milestone 3 cases (events, approvals, outbox, restarts)
-streamlit run app/Home.py                    # the dashboard
-python worker.py                             # the worker, in a second terminal
+
+# Kev 4B, the decision model, runs locally (llama.cpp server on KEV_BASE_URL, default port 8000);
+# check it with: curl http://localhost:8000/health   ->  {"status":"ok"}
+
+streamlit run app/Home.py                    # terminal 1: the dashboard
+python worker.py                             # terminal 2: the worker (events, workflow, outbox)
+```
+
+**The worker.** `python worker.py` runs a loop (every `WORKER_POLL_SECONDS`): it picks up JSON
+files dropped into `inbox/` (an `event_id`, the form, and the document file names next to it;
+they are moved to `inbox/processed/`), fires the review-deadline and approval-expiry timers,
+processes pending events, and sends due outbox actions. `python worker.py --once` processes
+what is pending and exits (used by the tests). Without a running worker, the dashboard still
+records events; they wait in the Operations page's "pending" count.
+
+**The receiver.** No setup: `receiver.db` is created on first use (`RECEIVER_DATABASE_URL`).
+Its effects are shown on the Operations page; faults for tests are set in code
+(`receiver.set_faults(fail_next=…, delay_seconds=…, lose_confirmation_next=…)`).
+
+**Phoenix (optional).** `python -m phoenix.server.main serve` (data in `PHOENIX_WORKING_DIR`,
+git-ignored if kept in `phoenix_data/`), then set `PHOENIX_ENABLED=true`; traces appear at
+http://localhost:6006 under the project `loan_system`. Leave it `false` to run without tracing.
+
+**Tests and evaluation** (each works on a copy of `loans.db` and a fresh `receiver.db`; the real
+files only get read):
+
+```powershell
+python eval/run_m3_cases.py      # the nine Milestone 3 cases, with real worker processes (about 10 minutes)
+python eval/speed_test.py        # Kev vs Qwen on the decision step, 20 snapshots
+python eval/compare_m3.py        # extraction methods; decision modes A, B and A-tools; blind explanations
+python eval/run_query_eval.py    # query_data on the 20 questions in eval/query_questions.json
+python eval/cost_model.py        # measured quantities and the cost model (docs/production.md)
+python eval/run_cases.py         # the Milestone 2 cases
 ```
 
 **Connecting the school server.** In `.env`, set `LLM_BASE_URL` to the server address (for
 example `https://server:11434`), `LLM_API_KEY` to your key, and the model names
 (`LLM_MODEL`, `LLM_MODEL_FINAL`, `LLM_MODEL_ACTIVE`). `LLM_NUM_CTX` (default 32768) and
 `LLM_TIMEOUT_SECONDS` (default 120) apply to every call. The server must speak Ollama's API
-(`/api/tags`, `/api/chat`) with `Authorization: Bearer <key>`. Without it, the dashboard still
-works: LLM steps are skipped and applications are marked `LLM_UNAVAILABLE`.
+(`/api/tags`, `/api/chat`) with `Authorization: Bearer <key>`. The server's certificate doesn't
+verify, so the client skips the certificate check for that host only. Without the server, the
+workflow still runs: only the vision fallback is skipped (unread fields stay `needs_review`), and
+the chat assistant is unavailable.
+
+**Settings** (in `.env`, documented in `.env.example`). The design values: `APPROVAL_EXPIRY_HOURS`
+72, `REVIEW_DEADLINE_HOURS` 48, `SECOND_APPROVAL_ABOVE` 25000, `RECEIVER_MAX_ATTEMPTS` 3,
+`EXTRACTION_MODE` hybrid (or `no_llm`), `DECISION_MODE` kev (the only official value),
+`SHADOW_MODE` false, `KEV_BASE_URL` http://localhost:8000, `KEV_ATTENTION_THRESHOLD` 0.7,
+`DUE_SOON_HOURS` 4, `WAITING_WARN_SHARE` 0.75, `PHOENIX_ENABLED` false. Every `*_HOURS` duration
+can be overridden with `*_MINUTES` or `*_SECONDS` for tests.
 
 `make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
 income mismatch) and `answer_key.json`; `--only-new` writes S21 onward and
@@ -1117,6 +1218,13 @@ Phoenix data and any CSV are git-ignored; everyone who clones the project loads 
 trains the model themselves. `samples/` (fictional documents marked SAMPLE) is committed.
 
 ## Limitations and responsible use
+
+- **Roles are not authenticated.** The loan officer or senior officer role is chosen with the
+  name on page 4; real sign-in is planned, not built.
+- **One worker.** Event claiming is safe for several workers, but SQLite with one writer is the
+  tested setup; several workers at once would need a database server (planned).
+- **Kev is a single local service.** If it stops, every new case is `refer` with
+  `KEV_UNAVAILABLE` and the queue falls back to rule order until it is back.
 
 - **Synthetic data.** The dataset and sample documents are generated; accuracy figures describe
   this prototype, not real lending.
@@ -1134,38 +1242,45 @@ trains the model themselves. `samples/` (fictional documents marked SAMPLE) is c
   verify fields against the documents, and the officer decides.
 - **The LLM never produces a number and never decides.** Numbers come from extraction, the
   calculator, the rules or the model; recommendations are suggestions.
-- Applicant documents are sent only to the configured school server.
+- Applicant documents and data go only to the configured school server and the local Kev
+  service; Phoenix, when enabled, runs locally and receives no document images or keys.
 
 ## Next steps
 
-**Most important remaining limitation:** everything is measured on synthetic data and clean,
-generated documents. The 100% extraction accuracy and the model's AUC say nothing yet about real
-applicants or real scanned paperwork.
+**Most important remaining limitation:** everything is measured on synthetic data and generated
+documents, with a simulated receiver and a scripted officer. The extraction accuracy, the
+model's AUC, Kev's agreement with Qwen and the timings say nothing yet about real applicants,
+real scanned paperwork, real core banking systems or real officers' review times.
 
 Next implementation priorities, in order:
-1. Add harder test documents: scans, rotation, blur, other layouts, and borderline income gaps
-   (10 to 20%), and rerun the model comparison on them; the current samples are too easy to
-   separate the models on extraction.
-2. Reduce pattern-review latency and timeouts (it was the slowest step and timed out once with
-   `qwen3.5:latest`), for example by trimming its input or raising `LLM_TIMEOUT_SECONDS` for that
-   call only.
-3. Replace the substitute ratios with true debt-to-income once existing-debt data is available
-   (for example from a credit bureau connection).
-4. Validate the model on real (non-synthetic) loan outcomes before any real-world use.
+1. Have the team rate the exported explanations blind (`explanations_blind.csv`) and review the
+   cases where Kev and Qwen disagree, before relying on Kev's recommendations beyond triage.
+2. Real authentication for the two roles (the role is chosen with the name today).
+3. Harder documents: real scans, other layouts and borderline income gaps (10 to 20%), to test
+   the parser and the vision fallback beyond the 25 generated samples.
+4. A database server when several workers run at once (event claiming is already safe for it).
+5. Replace the substitute ratios with true debt-to-income once existing-debt data is available
+   (for example from a credit bureau connection), and validate the model on real loan outcomes.
 
 ## AI-use disclosure (draft)
 
 *Draft for the team to complete and correct.*
 
-- **Specifications:** the build specifications (`CLAUDE.md`, `CLAUDE2.md`, `CLAUDE3.md`) were
-  written by the team and developed with Claude.
+- **Specifications:** the build specifications for each phase were written by the team and
+  developed with Claude.
 - **Code and tests:** Claude Code wrote the code, the tests and this documentation from those
-  specifications, step by step.
-- **The LLM inside the system:** `qwen3.5` models on the school server read documents, review
-  patterns, write recommendations and answer chat questions, all bounded and checked by code.
-- **How outputs were verified:** every build step has a test that was run and checked;
-  `eval/run_cases.py` reruns the evaluation cases on a database copy; the Document Reader was scored against an answer key; charts and diagrams were rendered
-  and checked by eye; the team reviewed the results. *(Team: add your own manual checks.)*
+  specifications, part by part, running each part's test before moving on.
+- **The models inside the system:** Kev 4B (local) makes the official recommendation and orders
+  the review queue by answering fixed, typed questions; `qwen3.5` models on the school server read
+  documents only when the text layer and OCR can't, answer chat questions through read-only
+  tools and `query_data`, and run as the unofficial shadow mode for evaluation. All calls are
+  bounded, logged and checked by code; no model approves, denies or produces a number used in a
+  calculation.
+- **How outputs were verified:** every build step has a test that was run and checked
+  (the results are in `eval/results/`);
+  the Milestone 3 cases run with real worker processes on database copies; extraction was scored
+  against answer keys; `query_data` against reference SQL; diagrams were parsed and charts
+  rendered. *(Team: add your own manual checks, and rate the blind explanations.)*
 
 ## Decisions to revisit from Milestone 1
 
@@ -1173,17 +1288,13 @@ Next implementation priorities, in order:
 
 ## Project status
 
-**Done.** Phase 1: data, database, calculations, EBM, dashboard. Phase 2: review fixes, model
-experiment, model graphs, returning applicants, the LLM layer, dashboard additions. Phase 2b
-(Milestone 2 fixes): model variant c, interrupted-run recovery, invalid-output retries, reason
-codes as an enum, Re-run checks after a correction, the evaluation script, diagrams and report
-material.
-
-All server-dependent checks were completed after reconnecting: the 20-sample model comparison
-(which set `LLM_MODEL_ACTIVE=qwen3.5:35b`), the two LLM evaluation cases, and the confirmation
-that the server enforces the reason-code enum.
+**Done.** Phase 1: data, database, calculations, EBM, dashboard. Phase 2 and 2b (Milestone 2):
+model variant c, the LLM layer, interrupted-run recovery, invalid-output retries, Re-run checks,
+the evaluation script. Phase 3 (Milestone 3): run ids and token logging, the state machine, the
+simulated receiver, events and the worker, human oversight with approvals, the outbox, the
+Milestone 3 cases and the Operations page, the extraction chain and consistency checks, the
+decision modes with Kev as the official mode, Kev queue priority, `query_data`, optional Phoenix
+tracing, the Part K comparisons, and the production and cost write-up
+([`docs/production.md`](docs/production.md)).
 
 **Planned:** see Next steps.
-
-The build followed three specification files, `CLAUDE.md`, `CLAUDE2.md` and `CLAUDE3.md`, which
-are kept out of the repository.

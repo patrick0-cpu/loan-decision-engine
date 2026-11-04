@@ -586,3 +586,48 @@ Note on commits: Parts H and J share files (the tracing spans sit in `llm.py`, `
 `workflow.py`, `coordinator.py` and `outbox.py`), so they were committed together, with the K4
 speed test and the Kev rerun of the F cases. Part I was committed on its own; its chat-panel
 display (`app/shared.py`) is in the H and J commit.
+
+### K1. Extraction comparison — ✅ Done
+- Test: `python eval/compare_m3.py --only extraction` (all 50 documents of S01 to S25). Fields
+  correct: text layer 240/240 on the 48 PDFs (median 0.013 s per document); OCR 250/250 (median
+  2.0 s); Qwen vision 250/250 (median 3.4 s). Documents needing the officer: 0/50 with the chain
+  alone, 0/50 with the fallback.
+- Changes: new `eval/compare_m3.py`; `documents.py` (`_png`: large pages as JPEG).
+- README sections changed: "Evaluation" (new "Phase 3 comparisons"), "Design decision records".
+- Decisions: vision is timed on every field, as in Milestone 2, so all three methods read the
+  same documents.
+- Problems:
+  - **Found by K1: the vision fallback could not read photos.** In the first K1 run, Qwen vision
+    scored 0/4 and 0/6 fields on the two photo-like images, each in under a second. A direct
+    call showed why: the noisy photo became an 896 KB PNG, and the school server's nginx
+    answered **HTTP 413 Request Entity Too Large**. `documents._png` now sends a page larger
+    than 400 KB as JPEG (quality 85), downscaled in steps until it fits. S24 became 199 KB and
+    S25 252 KB, and vision then read all 10 fields correctly. Clean PDF pages are unaffected:
+    the largest of the 69 sample pages is 153 KB as PNG, so they are still sent as PNG.
+  - In production this bug would have sent every photo straight to the officer (the text layer
+    doesn't exist, OCR then vision). It was masked in G1 because OCR read both photos
+    correctly, so the fallback never ran on them.
+  - K1 was run again for extraction only after the fix; the table above is from that run.
+
+### K2. Decision modes — ✅ Done
+- Test: `python eval/compare_m3.py` on the same 20 snapshots (S01 to S20).
+  - Validation passed: Kev 20/20, Mode A 20/20, A-tools 16/20.
+  - Planted mismatches not approved: 5/5 for all three modes.
+  - Median seconds: 2.88, 39.16, 11.18. Calls: 20, 20, 60.
+  - Input tokens: 86,919, 118,255, 131,008. Output tokens: 0, 3,826, 12,271.
+  - Recommendations (approve / deny / refer): Kev 7/12/1, Mode A 4/9/7, A-tools 3/6/11.
+  - Agreement: B vs A 14/20, B vs A-tools 10/20, A vs A-tools 14/20.
+  - 60 explanations exported unlabeled and shuffled (seed 2026) to `explanations_blind.csv`,
+    with the key in `explanations_key.json`.
+- Changes: `eval/compare_m3.py`; `coordinator.py` (snapshot tools, H2).
+- README sections changed: "Evaluation", "Design decision records".
+- Decisions: "planted mismatch caught" means not recommended `approve`. Kev's 0 output tokens
+  reflect its interface: it returns scores, not text.
+- Problems: the report records whether each A-tools answer passed validation, not why the 4
+  failures failed. The reasons are in the run's audit rows, which were deleted with the
+  database copy. Shown for the team as is.
+
+### K3. `query_data` — ✅ Done
+- Test: see Part I. Run 1 18/20; run 2 (exact category values in the tool description) 19/20.
+- Changes, README, decisions: see Part I.
+- Problems: none beyond Part I.
