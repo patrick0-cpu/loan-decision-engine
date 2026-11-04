@@ -98,3 +98,140 @@ Setup before Part A:
   can be counted without a second effect. The location comes from `RECEIVER_DATABASE_URL`
   (default `sqlite:///receiver.db`), resolved against the project root like `loans.db`.
 - Problems: none.
+
+### Part C. Events and the worker
+
+### C1. Events table — ✅ Done
+- Test: covered by C3. An inbox event was recorded with `status = done`; the same `event_id`
+  again set `duplicates = 1` and `last_duplicate_at`, wrote a "duplicate event ignored" audit
+  row, and had no other effect.
+- Changes: `db.py` (`events` with every column in the spec plus `application_id`, `claimed_at`,
+  `duplicates`, `last_duplicate_at`). New `events.py` (`record`, `claim_next`, `reclaim_stuck`,
+  `finish`).
+- README sections changed: new "Events and the worker".
+- Decisions: duplicates are detected by the unique constraint on `event_id` (the insert fails,
+  then the original row's counter is updated), so two workers recording the same file at once
+  can't both succeed.
+- Problems: none.
+
+### C2. Event sources — ✅ Done
+- Test: covered by C3 (inbox) and D/E (dashboard decisions, timers, receiver confirmations).
+- Changes: `worker.py` (`ingest_inbox`, `fire_timers`), page 3 (stores the uploads under
+  `inbox/staged/<event_id>/` and records `application_submitted`; it shows the progress the
+  worker makes), page 4 (decisions, notice approvals, re-run, resume and stop as events).
+- README sections changed: "Events and the worker" (sources table), Features.
+- Decisions: the inbox location comes from `INBOX_DIR` (default `inbox/`), so tests use a
+  scratch folder and the real `inbox/` stays empty. An inbox file whose original was already
+  moved (a duplicate) goes to `inbox/processed/duplicates/`. Timer event ids are deterministic
+  (`deadline-<case>-<since>`, `expire-<approval>`), so each fires once.
+- Problems: none.
+
+### C3. Worker — ✅ Done
+- Test (database copy, scratch inbox and receiver, full workflow with the LLM):
+  1. S06 dropped into the inbox → `python worker.py --once` created application #1
+     (`in_review`), the event ended `done`, and the files moved to `inbox/processed/inbox-S06-001/`.
+  2. The same file dropped again → 1 duplicate recorded, still 1 application.
+  3. S09 dropped, worker started, and **killed during pattern review** (event `processing`,
+     application #2 `processing` at `pattern_review`). Restarted with
+     `EVENT_CLAIM_TIMEOUT_SECONDS=1`: the stuck event was reclaimed (1 audit row), the worker
+     found application #2 through `source_event_id` and continued it, it ended `in_review`, the
+     event ended `done` after 2 attempts, still 1 application for the event, and no step
+     completed twice.
+- Changes: new `worker.py` (loop and `--once`; handlers for every event type; each event is
+  processed in its own run, so its rows share a `run_id`), new `settings.py` (settings with the
+  design defaults; `*_HOURS` overridable by `*_MINUTES` or `*_SECONDS`).
+  `workflow.start_application(source_event_id=…)`.
+- README sections changed: "Events and the worker", Setup (start the worker).
+- Decisions: the workflow runs inside the worker. A workflow exception moves the case to
+  `failed` (the event ends `failed`), while a killed worker leaves it `processing`, to be
+  reclaimed and continued. Outbox sends run in the run that approved them, so the timeline
+  groups an approval with its sends.
+- Problems: none.
+
+### Part D. Human oversight
+
+### D1. Oversight table — ✅ Done
+- Test: checked against the build. Every approach named exists: approval before execution
+  (approvals table, page 4), monitoring with intervention (Operations page controls, finished in
+  F2), later audit (audit log, run timeline), no human review (chat, read-only).
+- Changes: README only.
+- README sections changed: new "Human oversight" (oversight table).
+- Decisions: the recommendation is listed as "approval before execution" because nothing it
+  says is acted on without an officer's recorded decision.
+- Problems: none.
+
+### D2. Roles and escalation — ✅ Done
+- Test (database copy, events applied by the worker): S04 (recommended deny), approved by a loan
+  officer → `escalated` ("differs from the official recommendation"). A second loan-officer
+  decision on the escalated case was **rejected** ("needs a senior officer"); the senior
+  officer's approval completed it (1 loan, 1 notice). S06 resubmitted for $30,000 (above the
+  25,000 limit): the loan officer's approval → `awaiting_second_approval` with nothing booked; a
+  senior approval carrying a stale content hash was **rejected**; the senior's real approval
+  completed it, with approvals from both roles on record. Review deadline escalation is tested
+  in F1 (timeout case).
+- Changes: `oversight.py` (`apply_decision`, `needs_second_approval`, `disagrees`),
+  `state_machine.py` (senior transitions, including approve or deny directly from `in_review`),
+  page 4 (name and role, senior queue view).
+- README sections changed: "Human oversight" (roles and escalation; authentication planned, not
+  built).
+- Decisions: `refer` never counts as a disagreement, since it leaves the decision to the officer.
+  A senior officer's approval counts as both approvals, so a senior can approve a large loan
+  alone, and escalated cases are decided by a senior. Disagreements are recorded in
+  `officer_reviews` with the role, then escalated without creating approvals.
+- Problems: none.
+
+### D3. What the reviewer sees — ✅ Done
+- Test: page 4 renders for the cases in the C database, showing the proposed action ("Book loan
+  of $13,000 in core banking and send the approval notice to …"), the full notice text, the rule
+  for each flag, conflicts (inconsistent documents for S09), approvals and outbox tables.
+- Changes: `app/shared.py` (`show_oversight`, `applicable_rule`), `oversight.py` (`proposal`,
+  notice templates, `conflicts`).
+- README sections changed: "Human oversight" (what the reviewer sees).
+- Decisions: notices come from fixed templates filled by code (amount, rate, term and monthly
+  payment from the calculations; reasons from a fixed text per code), so no LLM writes a number
+  into a letter. Every notice is marked SAMPLE.
+- Problems: none.
+
+### D4. Approvals — ✅ Done
+- Test (database copy, decisions made on page 4 with AppTest, worker run after each):
+  approval of S06 → 2 approval rows (same content hash `622e218428…`, 72 h expiry) and 2 outbox
+  actions written in one transaction → booked and notified → `completed`. Denial of S09 → no
+  booking; after the separate notice approval, 1 adverse action notice and `completed`. A stale
+  content hash was rejected (D2). Expiry and the timeout path are tested in F1.
+- Changes: `db.py` (`approvals`), `oversight.py` (`_approve`, `_queue`, `apply_notice_approval`,
+  `approval_problems`), `worker.py` (`approval_expired` and `review_deadline` handlers).
+- README sections changed: "Human oversight" (approvals; the S06 worked example with what the
+  approval authorized).
+- Decisions: the content hash covers every proposed action's payload, the notice text and the
+  snapshot hash, so one hash binds the whole decision; each action still gets its own approval
+  row. The idempotency key is derived from the case, the action and the content hash, so a
+  repeated approval event can't queue anything twice. Approval expiry fires a timer event that
+  cancels the case's unsent actions and moves the case to `expired`, which returns it to the
+  queue.
+- Problems: none.
+
+### Part E. Outbox and execution — ✅ Done
+- Test (database copy, fresh receiver):
+  - S06 approved with a **lost confirmation** injected for the booking: sending → unconfirmed →
+    (next cycle) lookup found it → confirmed after 1 attempt and 1 lookup; receiver exactly 1
+    loan and 1 notice; case `completed`.
+  - S10 approved with the receiver failing every request: each action failed 3 times with
+    increasing delay (0 s in the test) → `failed` → case `failed`, shown first in the queue
+    ("Act now: a failed external action", senior officer). Retried from page 4 (same keys): the
+    case stayed `failed` until the last failed action was retried, then both confirmed and the
+    case `completed`, with exactly 1 loan for the case.
+- Changes: `db.py` (`outbox`), new `outbox.py` (`process_action`, `send_due`), `worker.py`
+  (`send_outbox`, cancel and retry handlers, pause and resume).
+- README sections changed: new "External actions and safe retries" (duplicate, late and
+  unexpected events, safe retries, lost confirmation).
+- Decisions: an action is committed as `sending` before the receiver is called. An action found
+  in `sending` (worker killed mid-send) is treated like `unconfirmed`: lookup first. The retry
+  delay starts at `RECEIVER_RETRY_DELAY_SECONDS` (default 2) and doubles. Added a `cancelled`
+  status for actions cancelled by an officer or by an expired or invalid approval, so they are
+  never counted as failed.
+- Problems: Retry first moved the case back to `actions_pending` when one of two failed actions
+  was retried, hiding the other; now the case stays `failed` until no failed action is left.
+  A failed action on a case already `failed` no longer logs a redundant rejected transition.
+
+Note on commits: Parts C, D and E share files (the worker, page 4, `oversight.py` and
+`outbox.py`), so they were committed together.

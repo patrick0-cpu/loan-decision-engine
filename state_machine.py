@@ -35,6 +35,8 @@ TRANSITIONS: list[Rule] = [
     Rule("in_review", "review_deadline", "escalated", "waiting longer than REVIEW_DEADLINE_HOURS"),
     Rule("in_review", "officer_approve", "approved", "loan at or below SECOND_APPROVAL_ABOVE and the decision agrees with the recommendation (or it was refer)"),
     Rule("in_review", "officer_approve_needs_second", "awaiting_second_approval", "loan above SECOND_APPROVAL_ABOVE"),
+    Rule("in_review", "senior_approve", "approved", "a senior officer approves directly (counts as both approvals)"),
+    Rule("in_review", "senior_deny", "denied", "a senior officer denies directly"),
     Rule("in_review", "officer_disagrees", "escalated", "the officer's decision differs from the official recommendation"),
     Rule("in_review", "officer_deny", "denied", "the officer denies (reason codes required)"),
     Rule("in_review", "request_info", "pending_applicant", "the officer asks the applicant for more information"),

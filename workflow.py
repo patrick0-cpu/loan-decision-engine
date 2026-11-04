@@ -38,6 +38,7 @@ from db import (Applicant, Application, AuditLog, Calculation, ExtractedField, F
 from document_reader import PERIODS_PER_YEAR, read_document
 from documents import DOC_TYPES, DocumentError, save_document
 from pattern_review import run_pattern_review
+from snapshot import build as build_snapshot
 from state_machine import can, transition
 from validation import gatekeeper, validate_recommendation
 
@@ -127,7 +128,8 @@ def _create(session: Session, form: dict, applicant_id: Optional[int]) -> Applic
 
 def start_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]], *, engine,
                       applicant_id: Optional[int] = None,
-                      progress: Optional[Progress] = None) -> tuple[int, list[str]]:
+                      progress: Optional[Progress] = None,
+                      source_event_id: Optional[str] = None) -> tuple[int, list[str]]:
     """Step 1: create the application and store its documents. Returns (id, missing items)."""
     report = progress or (lambda *a: None)
     report(STEPS[0], "running", "")
@@ -137,6 +139,7 @@ def start_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]],
     with _run() as run_id, Session(engine) as s:
         app = _create(s, form, applicant_id)
         app.current_run_id, app.status_changed_at = run_id, app.created_at
+        app.source_event_id = source_event_id
         docs, rejected = [], []
         for doc_type, item in files.items():
             if not item:
@@ -398,6 +401,13 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             finish("risk_score")
         score = app.current_risk_score
         report(STEPS[6], "done", f"probability {score.default_probability}")
+
+        # The input snapshot: the shared facts both decision modes read (once per evaluation).
+        if app.current_snapshot is None:
+            begin("snapshot")
+            build_snapshot(s, app, scorer)
+            s.commit()
+            finish("snapshot")
         flags = [{"code": f.code, "severity": f.severity, "source": f.source}
                  for f in app.current_flags]
 
@@ -510,7 +520,7 @@ def resume(app_id: int, officer: str, *, engine, scorer, model: Optional[str] = 
            use_llm: bool = True, progress: Optional[Progress] = None) -> WorkflowResult:
     """Continue an interrupted run once, from the first step whose result is missing. The
     resumed part is a new run (its own run_id) of the same evaluation."""
-    with _run(new_run()), Session(engine) as s:
+    with _run(), Session(engine) as s:
         app = s.get(Application, app_id)
         log(s, "recovery", f"human:{officer}", "resume requested", app_id,
             current_step=app.current_step, status=app.status)
@@ -533,7 +543,7 @@ def rerun_checks(app_id: int, officer: str, *, engine, scorer, model: Optional[s
                  use_llm: bool = True, progress: Optional[Progress] = None) -> WorkflowResult:
     """Re-run steps 3 to 9 with the officer's corrected fields (no Document Reader). New results
     are added as new rows; the earlier rows stay for the record."""
-    with _run(new_run()), Session(engine) as s:
+    with _run(), Session(engine) as s:
         app = s.get(Application, app_id)
         if not can(app, "rerun_checks"):
             raise ValueError(f"Application #{app_id} is {app.status}; only applications waiting "

@@ -54,6 +54,12 @@ Add these images under `docs/` (not included yet):
 - **Assistant chat panel** on every page: answers questions about the data, the model and the
   selected application with read-only tools; it can't make or change decisions.
 - **Returning applicants** keep one applicant record across applications.
+- **Events and a worker:** the dashboard only records events (new applications, decisions,
+  interventions); a separate worker applies them and carries out approved actions.
+- **Approvals before external actions:** booking a loan or sending a notice needs an officer's
+  approval bound to the exact content and an expiry; large loans need a senior officer too.
+- **Safe external actions:** an outbox with idempotency keys, lookup before retry, and escalation
+  after repeated failures, against a simulated notice service and core banking system.
 - **Interrupted runs:** a run that stops partway (closed browser, crash, lost server) shows up
   on the review page with **Resume** (continue from the first missing step; finished steps are
   not redone) and **Mark as stopped**.
@@ -300,6 +306,135 @@ audit rows) and runs only the missing ones; the same function serves a fresh run
 Re-run after a correction. If a resumed run is interrupted again, it shows as interrupted again;
 Resume never loops on its own.
 
+
+## Events and the worker
+
+The dashboard never performs an external action: it only records **events**. A separate process,
+the **worker** (`python worker.py`), applies them. Event sources:
+
+| Source | Event | How it arrives |
+|---|---|---|
+| New application | `application_submitted` | A JSON file plus its documents dropped into `inbox/` (a simulated webhook; the file carries an `event_id`), or page 3, which stores the uploads and records the event |
+| Reviewer | `review_decision`, `notice_approval`, `rerun_checks`, `resume_run`, `mark_stopped` | Page 4 |
+| Operations | `cancel_action`, `retry_action`, `pause_sending`, `resume_sending` | The Operations page |
+| Timers | `review_deadline`, `approval_expired` | Checked by the worker every cycle |
+| Receiver | `receiver_confirmation` | Recorded when the receiver confirms an action (directly or by lookup) |
+
+Each worker cycle reclaims events stuck in `processing` (a worker that was killed), picks up inbox
+files (moving them to `inbox/processed/`), fires due timers, applies pending events one at a
+time, then sends due outbox actions. `python worker.py --once` processes everything pending and
+exits.
+
+- **Claiming:** one `UPDATE … WHERE status = 'pending' … RETURNING` takes the oldest pending
+  event, so two workers can never process the same event.
+- **Duplicates:** `event_id` is unique. A second event with an existing id is counted
+  (`duplicates`, `last_duplicate_at`, an audit row) and has no other effect. Timer events have
+  deterministic ids, so a timer fires once however many cycles see it.
+- **Late or unexpected events** (a decision for a case already decided, a deadline for a case
+  that moved on) are rejected by the state machine and logged; the event ends `rejected` with the
+  reason.
+- **A worker killed mid-event:** the event stays `processing` and is reclaimed after
+  `EVENT_CLAIM_TIMEOUT_MINUTES`. A new-application event finds the application it already
+  created (`applications.source_event_id`) and continues it from its first missing step, so
+  nothing is created or done twice.
+
+## Human oversight
+
+**Oversight by action**
+
+| Action | What it affects | Stakes | Reversible? | Oversight approach |
+|---|---|---|---|---|
+| Extraction, calculations and scoring | Facts stored for the case | Medium: a wrong fact can mislead the review | Yes: an officer corrects a field and re-runs the checks | Later audit (every value, method and page is stored; the officer reviews them on page 4) |
+| The recommendation | A suggestion shown to the officer | Medium: it can anchor the officer | Yes: it is never executed | Approval before execution (no recommendation is ever acted on without an officer's decision) |
+| Field corrections | The stored value of a field | Medium | Yes: the old value is in the audit log | Later audit (`human:<name>` audit row with old and new value) |
+| Re-run checks | New calculations, flags, score and recommendation | Low: old rows are kept | Yes | Later audit (run id and changes logged) |
+| Sending the decision notice | A letter to the applicant | High: an outside party receives it | No | **Approval before execution**: the officer approves the exact notice text; the worker re-checks the approval when sending |
+| Booking the loan | The core banking system | High: money is committed | No (not from this system) | **Approval before execution**, plus a senior officer's approval above `SECOND_APPROVAL_ABOVE` |
+| Sending and retrying external actions | The two outside systems | High | No | **Monitoring with intervention**: watched on the Operations page (monitor table, outbox table); controls: Cancel a pending action, Pause and Resume sending, Retry a failed action |
+| LLM and Kev calls | Text and scores inside the system | Low to medium | Yes | Later audit (every call is an audit row with model, tokens, duration, attempt; the run timeline shows them) |
+| Chat questions | An answer on screen | Low: read-only tools | Yes | No human review (answers are labelled; numbers are checked by code and a failed check is shown as a warning) |
+| Configuration changes | Thresholds, deadlines, modes in `.env` | High: they change every case | Yes (edit `.env` back) | Later audit (the settings are in `.env`; `RULES` thresholds change only with the owner's approval) |
+
+**Roles and escalation.** There are two roles, **loan officer** and **senior officer**, chosen
+with the name on the review page (real sign-in and authentication are planned, not built). A
+case goes to the senior officer when:
+- the loan amount is above `SECOND_APPROVAL_ABOVE` (it waits in `awaiting_second_approval` until
+  the senior officer approves too);
+- the officer's decision differs from the official recommendation (approve against a deny, or
+  deny against an approve; `refer` leaves the decision open);
+- the review deadline (`REVIEW_DEADLINE_HOURS`) passes;
+- the two decision modes disagree in shadow mode.
+
+A loan officer can't decide an escalated case; such an event is rejected.
+
+**What the reviewer sees** (page 4, for the selected case): the **proposed action** (for example
+"Book loan of $9,000 in core banking and send the approval notice to …"), the supporting
+evidence (calculations, flags, risk score and waterfall, the recommendation and its explanation),
+the **applicable rule** for each flag, any **conflict** (recommendation vs officer, inconsistent
+documents, modes disagreeing, an expired approval), and the full notice text generated from a
+template.
+
+**Approvals.** An approval row (`approvals`) is bound to the action, the target, a **content
+hash** (of the notice text, the loan payload and the snapshot hash) and an expiry
+(`APPROVAL_EXPIRY_HOURS`). Approving writes the approvals and the outbox actions in one
+transaction. After a denial nothing is booked; the adverse action notice, with the top reason
+codes, needs its own approval before it is sent. An unreviewed case is escalated at the review
+deadline; an approval not executed before it expires becomes expired and the case returns to the
+queue (`expired`). A re-run that changes the snapshot changes the content hash, so earlier
+approvals can no longer be executed.
+
+**Worked example** (sample S06, from a test run on a database copy). The recommendation was
+**approve** (probability of default 0.0238, no flags, validation passed). The reviewer saw:
+- Proposed action: *Book loan of $9,000 in core banking and send the approval notice to Riley
+  Larsen (sample S06)*: a booking of $9,000.00 at 10.59% for 36 months (term not given, so 36
+  assumed), monthly payment $292.90, and this notice:
+
+  ```text
+  SAMPLE NOTICE - NOT A REAL DOCUMENT
+
+  Dear Riley Larsen (sample S06),
+
+  Your loan application #1 has been approved.
+  Amount: $9,000.00 (EDUCATION)
+  Interest rate: 10.59% per year
+  Term: 36 months
+  Estimated monthly payment: $292.90
+  ```
+- What the approval by "Ann Officer" (loan officer) authorized: two approval rows, `book_loan`
+  → `core_banking` and `send_notice` → `notice_service`, both with content hash
+  `622e218428c1e668…` (covering this notice text, the booking payload and snapshot
+  `90f2cf4a5c7e8c05…`), expiring 72 hours later. The worker re-checked both before sending,
+  booked the loan with idempotency key `app1:book_loan:622e218428c1e6684e2b`, sent the notice,
+  and the case became `completed`. Had the facts changed before sending, the hash would no longer
+  match and nothing would have been sent.
+
+## External actions and safe retries
+
+Approved actions go to the **outbox** (`outbox`), each with a unique **idempotency key** built
+from the case, the action and the content hash. The worker sends due actions:
+
+1. It re-checks the approval at execution time (rule 17): it must exist, be approved, not be
+   expired or invalidated, carry a content hash equal to what the case proposes now, and (above
+   the amount limit) include a senior officer's approval. Otherwise the action is not executed,
+   the approval is invalidated, and the reason is logged.
+2. It marks the action `sending` and commits **before** calling the receiver, so a crash from that
+   point on leaves a record that the send may have happened.
+3. On success it is `confirmed`, and a `receiver_confirmation` event is recorded.
+
+- **Duplicate events:** a repeated event id is counted and ignored; a repeated approval of the
+  same content produces the same idempotency key, which is already in the outbox, so nothing new
+  is queued; the receiver itself returns the original result for a key it has seen.
+- **Late and unexpected events** are rejected through the state machine and logged.
+- **Safe retries:** a send that fails (the receiver refuses) is retried with the same key after a
+  growing delay (`RECEIVER_RETRY_DELAY_SECONDS`, doubling), at most `RECEIVER_MAX_ATTEMPTS`
+  times; then the action is `failed`, the case moves to `failed`, and it appears at the top of
+  the queue for a senior officer, who can Retry it (same key, so no double effect).
+- **Action may have succeeded but the confirmation was lost:** a timeout (or an action left in
+  `sending` by a killed worker) is marked `unconfirmed`. Before any retry the worker asks the
+  receiver `lookup(key)`. If the receiver has it, the action is `confirmed` with no second send;
+  if not, it is sent again with the same key. Either way the effect happens exactly once.
+
+When every action of a case is confirmed, the case moves to `completed`.
 
 ## How the LLM uses tools
 
@@ -740,7 +875,8 @@ python train_ebm.py --check                  # confirm loan_status = 1 means def
 python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
 python make_samples.py                       # 20 fictional sample applicants with documents (samples/)
 python eval/run_cases.py                     # evaluation cases on a database copy (eval/results/)
-streamlit run app/Home.py
+streamlit run app/Home.py                    # the dashboard
+python worker.py                             # the worker, in a second terminal
 ```
 
 **Connecting the school server.** In `.env`, set `LLM_BASE_URL` to the server address (for

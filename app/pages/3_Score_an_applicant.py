@@ -8,9 +8,13 @@ from shared import (CONTEXT_KEY, engine, historical, llm_status, no_model_warnin
 st.set_page_config(page_title="Score an applicant", page_icon="📝", layout="wide")
 page_layout()
 
-from db import Applicant, Application  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+import events  # noqa: E402
+import settings  # noqa: E402
+from db import Applicant, Application, Event  # noqa: E402
 from documents import MAX_BYTES  # noqa: E402
-from workflow import PROFILE, STEPS, run_application  # noqa: E402
+from workflow import PROFILE  # noqa: E402
 
 st.title("Score an applicant")
 st.caption("Gender and age are not collected here: the model never uses them. Neither are "
@@ -104,7 +108,7 @@ with st.form(form_key):
     d1, d2 = st.columns(2)
     pay_stub = d1.file_uploader("Pay stub *", type=["pdf", "png", "jpg", "jpeg"])
     bank_statement = d2.file_uploader("Bank statement *", type=["pdf", "png", "jpg", "jpeg"])
-    submitted = st.form_submit_button("Run the workflow", type="primary")
+    submitted = st.form_submit_button("Submit the application", type="primary")
 
 ok, model_name = llm_status()
 if ok:
@@ -126,31 +130,38 @@ if submitted:
     if missing:
         st.error("Please fill in: " + ", ".join(k.replace("_", " ") for k in missing))
     else:
-        files = {t: (f.name, f.getvalue()) for t, f in
-                 (("pay_stub", pay_stub), ("bank_statement", bank_statement)) if f is not None}
-        icons = {"running": "⏳", "done": "✅", "skipped": "⏭️", "failed": "⚠️"}
-        with st.status("Running the workflow…", expanded=True) as status:
-            lines = {step: st.empty() for step in STEPS}
-            for step in STEPS:
-                lines[step].markdown(f"▫️ {step}")
+        # The dashboard only records the event; the worker runs the workflow (rule 16).
+        event_id = events.new_event_id("web")
+        staged = settings.inbox_dir() / "staged" / event_id
+        staged.mkdir(parents=True, exist_ok=True)
+        documents = {}
+        for doc_type, f in (("pay_stub", pay_stub), ("bank_statement", bank_statement)):
+            if f is not None:
+                path = staged / f"{doc_type}-{Path(f.name).name}"
+                path.write_bytes(f.getvalue())
+                documents[doc_type] = str(path)
+        events.record(engine(), event_id, "application_submitted", "dashboard",
+                      {"form": form, "documents": documents,
+                       "applicant_id": existing[0] if existing else None})
+        st.session_state["submitted_event_id"] = event_id
+        st.session_state.pop("scored_app_id", None)
 
-            def progress(step, state, detail):
-                text = f"{icons.get(state, '')} **{step}**" + (f": {detail}" if detail else "")
-                lines[step].markdown(text)
-
-            try:
-                result = run_application(form, files, engine=engine(), scorer=model,
-                                         applicant_id=existing[0] if existing else None,
-                                         model=model_name if ok else None, use_llm=ok,
-                                         progress=progress)
-                st.session_state["scored_app_id"] = result.application_id
-                label = ("Stopped: application incomplete" if result.status == "stopped_incomplete"
-                         else "Done: the application is waiting for officer review")
-                status.update(label=label, state="error" if result.stopped_incomplete
-                              else "complete", expanded=bool(result.stopped_incomplete))
-            except Exception as exc:  # steps already finished stay saved with their audit rows
-                status.update(label="The workflow failed", state="error")
-                st.error(f"The workflow failed: {exc}")
+event_id = st.session_state.get("submitted_event_id")
+if event_id and st.session_state.get("scored_app_id") is None:
+    with Session(engine()) as s:
+        ev = s.scalars(select(Event).where(Event.event_id == event_id)).first()
+        app = s.scalars(select(Application).where(Application.source_event_id == event_id)).first()
+        state = ev.status if ev else "unknown"
+        app_info = (app.id, app.status, app.current_step) if app else None
+    if app_info and app_info[1] not in ("submitted", "processing"):
+        st.session_state["scored_app_id"] = app_info[0]
+    else:
+        st.info(f"Submitted as event `{event_id}`. The worker runs the workflow "
+                f"(event {state}" + (f", application #{app_info[0]} at step "
+                                     f"{app_info[2]}" if app_info else "") +
+                "). Start it with `python worker.py` if it isn't running.", icon="⏳")
+        if st.button("Refresh"):
+            st.rerun()
 
 app_id = st.session_state.get("scored_app_id")
 st.session_state[CONTEXT_KEY] = app_id  # the assistant answers about the application on screen

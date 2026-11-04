@@ -310,6 +310,101 @@ def other_applications(app: Application) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def applicable_rule(flag) -> str:
+    """The rule behind a flag, with its limit (D3)."""
+    from calculations import RULES
+    texts = {
+        "INCOME_MISSING": "Income must be greater than 0.",
+        "PAYMENT_TO_INCOME_HIGH": f"Payment-to-income must be below {RULES['max_payment_to_income']} "
+                                  "(36-month term assumed).",
+        "LOAN_TO_INCOME_HIGH": f"Loan-to-income must be below {RULES['max_loan_to_income']}.",
+        "CREDIT_SCORE_BELOW_MINIMUM": f"Credit score must be at least {RULES['min_credit_score']}.",
+        "PREVIOUS_DEFAULT_ON_FILE": "A previous default on file always goes to the officer.",
+        "RATIO_INCONSISTENT": "Stated loan-to-income must match the calculated one within "
+                              f"{RULES['loan_percent_income_tolerance']}.",
+        "INCOME_MISMATCH": "Documented income must be within "
+                           f"{RULES['max_income_mismatch']:.0%} of stated income.",
+    }
+    if flag.code in texts:
+        return texts[flag.code]
+    if flag.source == "consistency":
+        return "Consistency check between the documents and the form (code)."
+    if flag.source == "pattern":
+        return "Pattern finding by the LLM, kept only because its cited fields exist."
+    return ""
+
+
+def show_oversight(app: Application):
+    """What the reviewer sees before approving (D3): the proposed action, the evidence, the
+    rule behind each flag, conflicts, the full notice text, and the approval history."""
+    import oversight
+    snap = app.current_snapshot
+    st.markdown("##### What you are asked to approve")
+    if app.status == "denied":
+        review = max((r for r in app.officer_reviews if r.decision == "denied"),
+                     key=lambda r: r.id, default=None)
+        prop = oversight.proposal(app, "deny", review.reason_codes if review else [])
+    else:
+        prop = oversight.proposal(app, "approve")
+    st.markdown(f"**Proposed action:** {prop['summary']}.")
+    expiry = settings_duration_text("APPROVAL_EXPIRY")
+    st.caption(f"An approval authorizes exactly these actions and this content (content hash "
+               f"`{prop['content_hash'][:16]}…`, snapshot `{(prop['snapshot_hash'] or 'none')[:16]}…`) "
+               f"and expires {expiry} after it is given. If the case changes, the hash changes and "
+               "the approval can't be executed.")
+    for a in prop["actions"]:
+        if a["action"] == "book_loan":
+            pl = a["payload"]
+            st.markdown(f"- **Book loan** in core banking: ${pl['amount']:,.2f}, "
+                        f"{pl['interest_rate']}% for {pl['term_months']} months"
+                        + (f", monthly payment ${pl['monthly_payment']:,.2f}"
+                           if pl.get("monthly_payment") else ""))
+        else:
+            st.markdown(f"- **Send {a['payload']['notice_type'].replace('_', ' ')} notice** "
+                        "through the notice service")
+    with st.expander("Full notice text", expanded=False):
+        st.code(prop["notice_text"], language="text")
+    if oversight.needs_second_approval(app) and prop["kind"] == "approve":
+        import settings as _settings
+        st.info(f"The loan is above ${_settings.number('SECOND_APPROVAL_ABOVE'):,.0f}: a senior "
+                "officer must approve too before anything is booked.", icon="👥")
+    conflicts = oversight.conflicts(app)
+    if conflicts:
+        st.markdown("**Conflicts**")
+        for c in conflicts:
+            st.warning(c, icon="⚡")
+    if app.current_flags:
+        st.markdown("**Rule behind each flag**")
+        st.dataframe(pd.DataFrame([{"Flag": f.code, "Severity": f.severity, "Source": f.source,
+                                    "Applicable rule": applicable_rule(f)}
+                                   for f in app.current_flags]), hide_index=True, width="stretch")
+    if snap is None:
+        st.caption("No input snapshot for this case yet.")
+    if app.approvals:
+        st.markdown("**Approvals**")
+        st.dataframe(pd.DataFrame([{
+            "Action": a.action, "By": a.decided_by, "Role": a.role, "Decision": a.decision,
+            "Content hash": a.content_hash[:12], "Expires (UTC)": f"{a.expires_at:%Y-%m-%d %H:%M}",
+            "Used": f"{a.used_at:%H:%M:%S}" if a.used_at else "",
+            "State": "expired" if a.expired_at else ("invalidated: " + (a.invalid_reason or "")
+                                                     if a.invalidated_at else "valid")}
+            for a in sorted(app.approvals, key=lambda a: a.created_at)]),
+            hide_index=True, width="stretch")
+    if app.outbox:
+        st.markdown("**External actions (outbox)**")
+        st.dataframe(pd.DataFrame([{
+            "Action": o.action, "Target": o.target, "Status": o.status, "Attempts": o.attempts,
+            "Lookups": o.lookups, "Idempotency key": o.idempotency_key,
+            "Last error": o.last_error or ""} for o in sorted(app.outbox, key=lambda o: o.created_at)]),
+            hide_index=True, width="stretch")
+
+
+def settings_duration_text(base: str) -> str:
+    import settings as _settings
+    seconds = _settings.duration(base).total_seconds()
+    return f"{seconds / 3600:g} hours" if seconds >= 3600 else f"{seconds / 60:g} minutes"
+
+
 DOC_LABELS = {"pay_stub": "Pay stub", "bank_statement": "Bank statement"}
 REC_ICONS = {"approve": "🟢", "deny": "🔴", "refer": "🟡"}
 
