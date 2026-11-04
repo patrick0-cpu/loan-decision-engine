@@ -2,10 +2,12 @@
 
 A prototype that helps a loan officer review loan applications. It reads the applicant's pay
 stub and bank statement (text layer, then OCR, then a vision LLM only for what those can't
-read), runs the financial calculations and rule checks in
-plain code, estimates the probability of default with an Explainable Boosting Machine (EBM), and
-has an LLM write a recommendation from those results through read-only tools. Everything is
-stored in a serverless SQLite database and shown in a Streamlit dashboard.
+read), runs the financial calculations, rule and consistency checks in plain code, estimates the
+probability of default with an Explainable Boosting Machine (EBM), and has a local judgment
+model (Kev 4B) recommend approve, deny or refer from a hashed snapshot of those results. A
+worker processes events and carries out approved actions (booking the loan, sending notices)
+through an outbox with idempotency keys. Everything is stored in serverless SQLite databases
+and shown in a Streamlit dashboard.
 
 > **A loan officer always makes the final decision.** The system recommends; it never approves or
 > denies a loan. Only an officer's action on the review page records a decision.
@@ -41,14 +43,23 @@ Add these images under `docs/` (not included yet):
   stored and hashed; the decision step reads only their plain-text case summary.
 - **Financial Calculator and rule checks** in plain code: loan-to-income, monthly payment,
   payment-to-income, and seven rules with thresholds from the dataset analysis.
-- **Pattern review:** an LLM looks for inconsistencies across documents; code keeps only findings
-  whose cited document fields exist.
 - **Risk Scorer:** an EBM gives a default probability and each feature's contribution, shown as
   a waterfall from the baseline to the applicant's score.
-- **Decision Coordinator:** an LLM writes a recommendation (approve, deny or refer) by calling
-  five read-only tools; code validates the output, including every number in the explanation.
+- **Decision, Kev 4B (official):** a local judgment model answers typed questions on the case
+  summary (recommendation, principal reasons, document consistency); code fills the explanation
+  from a template and validates every number. Kev was 15 times faster than Qwen on the decision
+  step, so it is the only official mode; Qwen on the case summary (Mode A) and the tool-calling
+  Coordinator (A-tools) stay for evaluation and the optional shadow mode.
 - **Review Gatekeeper:** marks cases for additional review (critical flags, failed validation,
-  unverified extraction, low confidence, LLM errors). Every case goes to the officer.
+  unverified extraction, low confidence, Kev uncertain or unavailable, shadow modes disagreeing).
+  Every case goes to the officer.
+- **Queue priority:** rule tiers first, then Kev's priority scores within a tier, then time
+  waiting; rule order when Kev is down. One queue for page 4 and the Operations monitor.
+- **Data questions in the assistant (`query_data`):** the model fills a query spec of enums;
+  code builds parameterized SQL on a read-only connection and shows the reading, a table and a
+  chart.
+- **Tracing (optional):** local Phoenix traces of every run, step, LLM and Kev call, tool call and
+  outbox send, matched to the audit log by trace id.
 - **Officer review queue:** recommendations, flags, documents with tamper check, extracted fields
   the officer can confirm or correct, **Re-run checks** after a correction, and the decision form.
 - **Re-run checks:** after confirming or correcting an extracted field, the officer reruns steps
@@ -81,8 +92,9 @@ Add these images under `docs/` (not included yet):
 
 ```mermaid
 flowchart TD
-  T(["Trigger: loan officer submits the form<br/>+ pay stub + bank statement on page 3"]):::human
-  T --> S1["1 · Completeness check<br/>CODE · start_application"]:::code
+  T(["Event: application_submitted<br/>page 3 or an inbox/ JSON file (webhook stand-in)"]):::human
+  T --> W{{"Worker claims the event once<br/>duplicate event_id: counted, no effect"}}:::code
+  W --> S1["1 · Completeness check<br/>CODE · start_application"]:::code
   S1 -->|"a document missing, or not PDF/PNG/JPG, or over 10 MB"| X1(["STOP · stopped_incomplete<br/>missing items listed"]):::endst
   S1 -->|"complete"| S2["2 · Document Reader: text layer (pdfplumber)<br/>or OCR (RapidOCR) → parser · CODE"]:::code
   S2 --> S3["3 · Extraction validation<br/>CODE · checks fields, computes annual income"]:::code
@@ -91,68 +103,75 @@ flowchart TD
   S3 -->|"still failing, or no_llm, or LLM down"| NR["field needs_review<br/>(the officer confirms or corrects)"]:::code
   NR --> S4
   S3 --> S4["4 · Financial Calculator<br/>CODE · run_calculations"]:::code
-  S4 --> S5a["5a · Rule checks + consistency checks<br/>CODE · check_rules, consistency.check"]:::code
-  S3 --> S5b["5b · Pattern review<br/>LLM · JSON schema · thinking on"]:::llm
-  S5b --> S5c["5c · Evidence check<br/>CODE · check_finding"]:::code
-  S5c -->|"cited document or field missing,<br/>or a number not in the data"| DROP["finding discarded and logged"]:::code
-  S5c -->|"evidence valid"| PF["warning flag, source pattern"]:::code
-  S5a --> S6["6 · Risk Scorer<br/>ML · EBM probability + contributions"]:::ml
-  PF --> S6
-  S6 --> S7["7 · Decision Coordinator<br/>LLM · tool-calling loop · thinking on"]:::llm
-  S7 -->|"8 tool calls reached"| LIM["stop the loop<br/>TOOL_CALL_LIMIT_REACHED"]:::code
-  LIM --> S8
-  S7 --> S8["8 · Output validation<br/>CODE · validate_recommendation"]:::code
-  S8 -->|"schema or reason-code failure · 1 retry of the final answer"| S7
-  S8 -->|"still failing after 1 retry, or a number<br/>not from a tool, or inconsistent"| VF["recommendation kept visible<br/>VALIDATION_FAILED"]:::code
-  VF --> S9
-  S8 -->|"passed"| S9["9 · Review Gatekeeper<br/>CODE · gatekeeper"]:::code
-  S6 -.->|"LLM unavailable"| S9
-  S7 -.->|"LLM error after 1 connection retry"| S9
-  S9 -->|"any critical flag, failed validation, needs_review,<br/>confidence below 0.7, call limit, or LLM error"| MK["marked for additional review<br/>reasons listed"]:::code
+  S4 --> S5["5 · Rule checks + consistency checks<br/>CODE · check_rules, consistency.check"]:::code
+  S5 --> S6["6 · Risk Scorer<br/>ML · EBM probability + contributions"]:::ml
+  S6 --> SN["Input snapshot + case summary<br/>CODE · hashed; both modes read only this"]:::code
+  SN --> S7["7 · Decision, mode B (official)<br/>KEV 4B · Q1 recommendation, Q2 reasons, Q3 consistency"]:::kev
+  SN -.->|"SHADOW_MODE=true"| S7A["Mode A (unofficial)<br/>LLM · one call on the case summary"]:::llm
+  S7 -->|"Kev doesn't answer (timeout, 1 retry)"| KU["no recommendation, no Qwen backup<br/>refer · KEV_UNAVAILABLE"]:::code
+  KU --> S9
+  S7 --> S8["8 · Output validation<br/>CODE · schema, reason codes, every number, consistency"]:::code
+  S7A --> S8
+  S8 --> S9["9 · Review Gatekeeper<br/>CODE · recommendation rows (official + shadow)"]:::code
+  S9 -->|"modes disagree (shadow)"| ESC["escalated to a senior officer"]:::code
+  S9 -->|"critical flag, failed validation, needs_review, low confidence,<br/>Kev uncertain (top two Q1 within 0.2) or unavailable"| MK["marked for additional review<br/>reasons listed"]:::code
+  S9 --> PR["Queue priority · KEV (conflict, delay_risk)<br/>once per snapshot; rules if Kev is down"]:::kev
   MK --> S10
-  S9 -->|"none of these"| S10["10 · Loan officer review · status in_review<br/>HUMAN · final decision"]:::human
-  S10 -->|"corrects a field, then Re-run checks"| S3
-  S10 -->|"approve"| E1(["approved · human confirmed"]):::endst
-  S10 -->|"deny + at least one reason code"| E2(["denied · human confirmed"]):::endst
-  S10 -->|"request information"| E3(["pending_applicant"]):::endst
-  INT{{"Run stopped partway: status not final, not in_review,<br/>no activity for 15 minutes · interrupted_runs"}}:::code
-  INT -->|"officer: Resume (once per click)"| RES["continue from the first missing step<br/>CODE · continue_application"]:::code
-  RES -.->|"for example, at step 4"| S4
-  INT -->|"officer: Mark as stopped"| X2(["stopped_incomplete<br/>reason INTERRUPTED"]):::endst
+  ESC --> S10
+  PR --> S10["10 · Officer review · in_review<br/>HUMAN · sees the proposed action, evidence, rules, conflicts"]:::human
+  S10 -->|"no decision within REVIEW_DEADLINE_HOURS"| ESC
+  S10 -->|"corrects a field, then Re-run checks (event)"| S3
+  S10 -->|"approve (event, bound to the content hash)"| AP{"loan above SECOND_APPROVAL_ABOVE<br/>or the officer disagrees?"}:::code
+  AP -->|"yes"| SR["senior officer approves too<br/>HUMAN"]:::human
+  AP -->|"no"| OB
+  SR --> OB["Approval + outbox actions in one transaction<br/>book loan · approval notice"]:::code
+  S10 -->|"deny + reason codes (event)"| DN["denied · no booking"]:::code
+  DN -->|"officer approves the adverse action notice"| OB
+  OB --> EX["Worker sends each action: re-checks the approval<br/>(not expired, hash matches), idempotency key"]:::code
+  EX -->|"timeout or lost confirmation"| LK["unconfirmed → lookup(key) before any retry"]:::code
+  LK --> EX
+  EX -->|"failed RECEIVER_MAX_ATTEMPTS times"| FL(["failed · escalated · Retry (same key)"]):::endst
+  EX -->|"approval expired before execution"| XP(["expired · back to the queue · nothing sent"]):::endst
+  EX -->|"all actions confirmed"| DONE(["completed"]):::endst
   classDef code fill:#e6eef8,stroke:#2f5d8a,color:#1f4670
   classDef llm fill:#fdf0dc,stroke:#b07415,color:#5c3800
+  classDef kev fill:#f3e8fb,stroke:#7b3fa6,color:#4f2470
   classDef ml fill:#e3f3ef,stroke:#2b7a68,color:#1d5c4f
   classDef human fill:#efe9f8,stroke:#6a4fa0,color:#4d327a
   classDef endst fill:#f8e7ea,stroke:#a33a52,color:#7d2235
 ```
 
+Legend: blue = code, orange = LLM (school server), purple = Kev 4B (local), green = the EBM,
+lilac = a person, red = an end state. Dotted: only with `SHADOW_MODE=true`. Recovery of an
+interrupted run (Resume, Mark as stopped) is described under "Run state and recovery".
+
 **How the workflow is controlled.** Steps 1 to 9 run as a fixed sequence in code
-(`workflow.continue_application`), and every branch above is an `if` in code with the condition
-shown. The only place a model chooses what to do next is the Decision Coordinator inside step 7,
-which picks among five read-only tools for at most 8 calls. Lending needs a predictable,
-auditable order: every application passes the same checks in the same order, and the audit log
-shows exactly which ran. Letting a model choose tools adds value only where it gathers evidence
-for its explanation; it can't skip a check, reorder steps, or change a result.
+(`workflow.continue_application`) inside the worker, and every branch above is an `if` in code
+with the condition shown. No model chooses what to do next: Kev answers fixed, typed questions
+about the snapshot, and the shadow Qwen call answers one schema; neither can skip a check,
+reorder steps or change a result. Lending needs a predictable, auditable order: every application
+passes the same checks in the same order, and the audit log shows exactly which ran. The
+tool-calling Coordinator of Milestone 2, where the model picked tools, is kept only as the
+evaluation variant A-tools (Part K).
 
 **Branch conditions**
 
 | Branch | Exact condition | Checked by | Outcome |
 |---|---|---|---|
 | Incomplete application | A required document is missing, or a file is not PDF/PNG/JPG by its signature, over 10 MB, or an unreadable PDF | `workflow.start_application`, `documents.save_document` | `stopped_incomplete`, missing items listed; nothing scored |
-| LLM unavailable | `GET /api/tags` fails, or LLM steps are turned off | `llm.available`, `workflow.continue_application` | Steps 2, 5b and 7 skipped; `LLM_UNAVAILABLE` |
-| Connection retry | Timeout or connection error on an LLM call | `llm.chat` | 1 retry; then `LLMError` (recorded as an LLM error) |
+| LLM unavailable | `GET /api/tags` fails, or LLM calls are turned off | `llm.available`, `workflow.continue_application` | Only the vision fallback (step 2) and the shadow Mode A are affected: unread fields stay `needs_review`; the official decision (Kev) still runs |
+| Connection retry | Timeout or connection error on an LLM or Kev call | `llm.chat`, `kev.ask` | 1 retry; then `LLMError` or `KevUnavailable` (recorded) |
 | Text layer or OCR | A PDF whose every page has at least 40 characters of text uses the text layer; anything else (a scan, a PNG or JPG) is OCR'd | `extraction._read_lines` | `method = text` or `ocr` |
 | Vision fallback | After the parser, a required field is null or fails a step 3 check, `EXTRACTION_MODE=hybrid`, and the LLM answers | `extraction.extract_document` | Qwen vision reads the document; only the failing fields take its values (`method = vision`) |
 | Vision retry | The vision reply has a fixable problem: invalid JSON, missing field, wrong type, pay period not in the list, non-ISO date, page out of range | `document_reader.fixable_problems` | 1 retry quoting the problems |
 | Field needs review | A field still fails step 3 after the fallback, or `EXTRACTION_MODE=no_llm`, or the LLM is down | `document_reader.validate` | `needs_review` on the field ("left for the officer"); `EXTRACTION_NEEDS_REVIEW` at the gatekeeper |
 | Consistency flag | Payroll deposits per month outside 55 to 125% of stated monthly income; payroll deposit count outside the range the pay frequency allows over the statement period; an employer named in the deposits differs from the pay stub's | `consistency.check` | `warning` flag, `source = consistency` |
 | Rule flags | The conditions in "Rules and thresholds" | `calculations.check_rules` | Warning or critical flags |
-| Finding discarded | A cited document or field doesn't exist, no evidence, or the description states a number not in the data | `pattern_review.check_finding` | Discarded and logged; kept findings are warning flags |
-| Invalid tool call | Unknown tool name, an argument other than `application_id`, or another application's id | `coordinator.run_tool` | Error returned to the model; counts toward the limit |
-| Tool-call limit | 8 tool calls reached | `coordinator.coordinate` | Loop stops; final answer still requested; `TOOL_CALL_LIMIT_REACHED` |
-| Final-answer retry | Step 8 reports a `SCHEMA` or `REASON_CODE` failure on the first attempt | `validation.fixable_failures` | 1 retry quoting the failures |
-| Validation failed | After the retry: schema or reason-code failure, a number not from a tool, approve with a critical flag or probability ≥ 0.5, or deny with no flags and probability < 0.2 | `validation.validate_recommendation` | Recommendation kept visible; `VALIDATION_FAILED: …` |
-| Marked for review | Any critical flag, failed validation, a field needing review, confidence below 0.7, the tool-call limit, or an LLM error | `validation.gatekeeper` | `marked_for_additional_review`, reasons listed; always `in_review` |
+| Kev unavailable | `KEV_BASE_URL` doesn't answer, times out (`KEV_TIMEOUT_SECONDS`, 1 retry), returns an error, or misses an answer | `kev.ask`, `decision.run_kev` | No recommendation and no Qwen backup: `refer`, `KEV_UNAVAILABLE`; calculations, rules and score saved |
+| Kev uncertain | The top two Q1 probabilities are within 0.2 | `decision.run_kev` | `KEV_UNCERTAIN:<gap>` at the gatekeeper |
+| Shadow disagreement | `SHADOW_MODE=true` and the two modes recommend differently | `workflow` (step 9) | `MODES_DISAGREE:…`; the case goes to `escalated` (senior officer) |
+| Validation failed | Schema or reason-code failure, a number not in the snapshot (or Kev's scores), approve with a critical flag or probability ≥ 0.5, or deny with no flags and probability < 0.2 (Mode A gets 1 retry on a schema or reason-code failure) | `validation.validate_recommendation` via `decision._validate` | Recommendation kept visible; `VALIDATION_FAILED: …` |
+| Marked for review | Any critical flag, failed validation, a field needing review, confidence below 0.7, Kev uncertain or unavailable, or a shadow disagreement | `validation.gatekeeper`, `workflow._recommendation_row` | `marked_for_additional_review`, reasons listed; always reviewed by the officer |
 | Interrupted run | Status neither final nor `in_review`, and no audit row for 15 minutes | `workflow.interrupted_runs` | Listed on page 4 with Resume and Mark as stopped |
 | Resume | Officer clicks Resume (name required) | `workflow.resume` | Continues once from the first missing step |
 | Mark as stopped | Officer clicks Mark as stopped (name required) | `workflow.mark_stopped` | `stopped_incomplete`, reason `INTERRUPTED` |
@@ -168,16 +187,16 @@ for its explanation; it can't skip a check, reorder steps, or change a result.
 | 3 Extraction validation | Code | Schema, types, plausible dates, page numbers, required fields. Computes annual income = gross pay × pay periods per year. Failures set `needs_review`. |
 | 4 Financial Calculator | Code | Loan-to-income, monthly payment (36 months if no term), payment-to-income. |
 | 5a Rule and consistency checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. Consistency checks (`consistency.py`): deposits vs stated income, pay frequency vs deposit pattern, employer name across documents; `warning` flags with `source = consistency`. |
-| 5b Pattern review | LLM | Looks across the extracted fields and the form for inconsistencies. |
-| 5c Evidence check | Code | Keeps a finding only if every cited document and field exists and its description states no number absent from the data. Kept findings become `warning` flags; the LLM can't create critical flags. |
 | 6 Risk Scorer | ML | The EBM's default probability and per-term contributions. |
-| 7 Decision Coordinator | LLM | Reads the stored results through five tools (at most 8 calls) and writes a recommendation, reason codes, a short explanation and a confidence. The answer's JSON schema lists this application's allowed reason codes as an `enum`. |
-| 8 Output validation | Code | Schema, allowed reason codes (a second safeguard behind the enum), every number in the explanation traced to a tool result, and consistency (no approve with a critical flag or probability ≥ 0.5; no deny with no flags and probability < 0.2). A schema or reason-code failure gets **one retry** of the final answer with the failures quoted; if it fails again, the recommendation stays visible and the case is marked `VALIDATION_FAILED`. Number and consistency failures are not retried. |
-| 9 Review Gatekeeper | Code | Marks the case for additional review when any trigger applies and lists the reasons. Sets the status to `in_review`. |
+| 6b Input snapshot | Code | The shared facts of the run (form, documents and fields, calculations, flags, risk score, limits) stored and hashed; `case_summary` renders them as the plain text both decision modes read. |
+| 7 Decision (Kev 4B, mode B) | Kev | One request to the local Kev with typed questions on the case summary: Q1 the recommendation (choice approve, deny, refer), Q2 for each applicable reason (flag codes and top risk drivers) whether it is a principal reason for an adverse decision (0 to 1; the top 4 at or above 0.5 become the reason codes), Q3 whether the documents are consistent about income and about employment. One `kev_judgments` row per keyword. The explanation is a template filled by code. With `SHADOW_MODE=true`, Mode A (one Qwen call, thinking on, JSON schema with consistency findings citing snapshot fields) also runs, stored as unofficial. |
+| 8 Output validation | Code | Schema, allowed reason codes, every number in the explanation traced to the snapshot (or Kev's scores), and consistency (no approve with a critical flag or probability ≥ 0.5; no deny with no flags and probability < 0.2). Failures keep the recommendation visible and mark the case `VALIDATION_FAILED`. |
+| 9 Review Gatekeeper | Code | Writes the recommendation rows (`mode`, `official`, `snapshot_hash`), marks the case when any trigger applies, and hands it to the officer (`in_review`, or `escalated` when the shadow modes disagree). Then Kev scores its queue priority once per snapshot (`conflict`, `delay_risk`; `conflict` reuses Q3 when present). |
 | 10 Officer review | Human | Confirm or correct extracted fields (`verified_by_human`), optionally **Re-run checks** (steps 3 to 9 again with the corrected values, new rows added, old rows kept, changes logged), then approve, deny (reason codes required) or request information. The decision is recorded in `officer_reviews` and the audit log. |
 
-If the LLM server is unavailable, the application is still saved with calculations, rule checks
-and the risk score, recommended `refer`, and marked `LLM_UNAVAILABLE`.
+If Kev is unavailable, the application is still saved with calculations, rule checks and the
+risk score, recommended `refer`, and marked `KEV_UNAVAILABLE`; there is no Qwen backup. If the
+school server is unavailable, only the vision fallback is skipped (fields stay `needs_review`).
 
 | Recovery | Who | What happens |
 |---|---|---|
@@ -508,177 +527,235 @@ The timelines of two Milestone 3 test cases, exported by `eval/run_m3_cases.py`:
 
 ![Run timeline of the lost confirmation case, review and execution](docs/timeline_lost_confirmation_actions.png)
 
-## How the LLM uses tools
+## Decision modes, Kev and the assistant's tools
+
+Both decision modes start from the same **input snapshot** (`snapshots`): the run's form values,
+document fields with their extraction method, calculations, rule and consistency flags, and the
+risk score with its contributions, stored as JSON with a SHA-256 hash after the EBM score.
+`case_summary(snapshot)` renders it as plain text with every value next to its limit; that text
+is all either mode receives (rule 20), and every recommendation row stores the snapshot hash it
+came from.
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant C as Orchestrator (code)
-  participant M as LLM (school server)
-  participant T as Tools (code)
-  participant D as Database
-  C->>M: Rules + "Recommend for application 42" + 5 tool definitions
-  M->>C: Tool call: get_application(42)
-  C->>C: Check tool name and id
-  C->>T: Run get_application(42)
-  T->>D: Read application, applicant, extracted fields (current run)
-  T-->>C: Result as JSON
-  C->>D: audit_log row (actor: model)
-  C->>M: Tool result
-  Note over C,M: Repeats for run_calculations, check_rules,<br/>get_pattern_findings and score_risk (8 calls at most)
-  M->>C: No more tool calls
-  C->>M: "Give your final answer" + JSON schema (reason codes as an enum, no tools)
-  M->>C: Final answer: recommendation, reason codes, explanation, confidence
-  C->>C: Step 8 validation
-  alt schema or reason-code failure (first attempt)
-    C->>M: The failures quoted + "give the corrected answer" (attempt 2)
-    M->>C: Corrected final answer
-    C->>C: Step 8 validation again
+  participant W as Worker (code)
+  participant S as Snapshot (loans.db)
+  participant K as Kev 4B (local, KEV_BASE_URL)
+  participant Q as Qwen (school server)
+  participant V as Validation + gatekeeper (code)
+  W->>S: Build the snapshot after the risk score (hash)
+  W->>K: POST /v1/systemone: case summary + typed questions<br/>Q1 rec (choice), Q2 reason_<CODE> (0..1), Q3 consistent_income, consistent_employment
+  K-->>W: Probabilities and scores (no text)
+  W->>S: kev_judgments (one row per keyword) and an audit row (actor kev)
+  W->>W: Recommendation = Q1 choice, reason codes = Q2 at or above 0.5 (top 4),<br/>explanation = template filled by code
+  opt SHADOW_MODE=true (evaluation only)
+    W->>Q: Mode A: the case summary, one call, thinking on, JSON schema
+    Q-->>W: Findings citing snapshot fields, recommendation, reason codes, explanation
   end
-  C->>D: Save recommendation, validation result and attempts
+  W->>V: Every number checked against the snapshot, plus the consistency rules
+  V->>S: recommendations (mode, official, snapshot_hash) and the marked reasons
+  alt Kev doesn't answer
+    W->>S: refer, KEV_UNAVAILABLE (no Qwen backup)
+  end
+  W->>K: Queue priority: conflict, delay_risk (once per snapshot)
 ```
 
-**Decision Coordinator tools**
+**Mode B, Kev 4B (the only official mode).** Kev is a 4-billion-parameter judgment model served
+by llama.cpp on the team's computer (`ggml-org/Kev-4B-GGUF:Q8_0`). Its request format was read
+from the running service: `/health` answers `{"status":"ok"}`, `/v1/models` lists the model with
+output modality "decisions", there is no `/openapi.json` or `/docs`, and `POST /v1/systemone`
+takes `{"state": …, "questions": {name: {"type": "choice", "instructions", "criteria":
+{option: text}} | {"type": "noul", "instructions"}}}` and returns probabilities (choice) or a
+0-to-1 score (noul) per question, plus `usage.input_tokens`. Kev produces no text and no numbers
+that feed a calculation; its scores choose the recommendation, rank the reason codes and order
+the queue. If the top two Q1 probabilities are within 0.2, the gatekeeper marks the case
+`KEV_UNCERTAIN`. The `kev_scores_wide` view turns the keywords into columns, one row per
+application (its latest snapshot); a new keyword becomes a new column with no table change. Page 4
+shows a case's scores from that view (amber with "!" where a score asks for attention).
 
-| Tool | Returns | Wraps |
-|---|---|---|
-| `get_application` | Form data, loan request, the applicant's earlier applications, documents with extracted fields, page numbers and `needs_review` markers | Database read |
-| `run_calculations` | Loan-to-income, monthly payment, payment-to-income, with inputs and assumptions | `run_calculations()` |
-| `check_rules` | Rule flags with value and limit, every rule limit (`RULES`), and the documented income used | `check_rules()` with `documented_income` from extraction |
-| `get_pattern_findings` | Verified pattern findings with the fields they cite | Results of step 5b/5c |
-| `score_risk` | Default probability, baseline, contributions, top drivers and protective factors, model version, and the policy thresholds (0.5 high risk, 0.2 for a deny without flags) | `RiskScorer.score()` |
+**Mode A, Qwen with the case summary (evaluation and shadow only).** One `llm.chat` call,
+thinking on, no tools, a JSON schema with consistency findings (each citing snapshot field
+paths from an enum), recommendation, ranked reason codes (an enum of the snapshot's flag codes,
+model drivers and general reasons), explanation and confidence; one retry on a schema or
+reason-code failure. **A-tools** (evaluation only): the Milestone 2 tool-calling Coordinator,
+whose five tools (`get_application`, `run_calculations`, `check_rules`,
+`get_consistency_checks`, `score_risk`) now read the snapshot. Both stay in the code for Part K
+and `SHADOW_MODE`; neither is ever official. Why Kev is the only official mode: the speed test
+(below, and the design decision records).
+
+**Queue priority (H5).** Separate from the decision: rule tiers first (1 "Act now": failed
+external actions, approvals expiring within `DUE_SOON_HOURS`, overdue cases; 2 "Escalated";
+3 "Review"), then within a tier Kev's stored priority scores (`conflict`, `delay_risk`; `conflict`
+reuses Mode B's consistency scores for the same snapshot, `1 - min(consistent_income,
+consistent_employment)`, and logs it), then time waiting. Each full review deadline of waiting
+adds 1 to the score (aging), and an overdue case is tier 1. Scores are asked once when a case
+enters the queue and again only when its snapshot changes; showing the queue never calls Kev.
+If any waiting case has no score (Kev down), the whole queue is "ordered by rules" (critical
+flags, then time waiting). Kev never receives gender or age (the summary doesn't contain them).
 
 **Assistant chat tools** (the panel on every page)
 
 | Tool | Returns |
 |---|---|
-| `get_application` | Same as the Coordinator's tool |
+| `get_application` | Form data, loan request, earlier applications, documents with extracted fields |
 | `get_recommendation` | The stored recommendation, validation result and review reasons |
-| `score_risk` | Same as the Coordinator's tool (stored result) |
-| `portfolio_stats` | Count and default rate for one variable from a fixed list, optionally split by a second; a fixed query in code, never model-written SQL |
+| `score_risk` | The stored risk score, contributions and drivers |
+| `query_data` | Counts, rates, averages, sums, minimums, maximums and shares from the database, from a query spec the model fills (below) |
 | `explain_feature` | The shape-function summary for one model feature, from the model's `.json` |
 | `get_rules` | The `RULES` thresholds and what each flag means |
 
+**`query_data`: the model never writes SQL (rule 22).** The model fills a JSON spec whose
+fields are enums: `source` (historical_loans, applications, recommendations, flags,
+officer_reviews, approvals, outbox, risk_scores, audit_log), `metric` (count, default_rate,
+average, sum, min, max, share) with a numeric `metric_column`, up to two `group_by` columns,
+`filters` (column, op, value) and `chart` (bar, line, pie, none). `query.py` checks the spec
+against the allowed columns of the source, builds parameterized SQL with SQLAlchemy Core, and
+runs it on a read-only connection (SQLite `mode=ro`) with a 200-row limit and a 5-second time
+limit. Never queryable: document contents, file paths, audit details, secrets. Gender and age
+exist only as group-by columns of historical_loans, never as filters, and only groups of at
+least 100 rows are returned. The answer shows how the question was read ("default rate in
+historical_loans by loan_intent"), the table and the chosen chart. On 20 test questions with
+known answers (`eval/query_questions.json`): see "query_data accuracy" under Evaluation.
+
 **Tool design rules**
 
-- **Only `application_id`.** Coordinator tools take nothing else, so the model can't feed its own
-  numbers into a calculation; every number it sees comes from code. On pages 3 and 4 the
-  assistant's application tools use the application on screen.
-- **Stored results.** Tools read what the workflow saved. If a result is missing, the tool
-  computes it with the same function, saves it and returns it.
+- **Bounded and logged (rule 12).** Every LLM and Kev call has a timeout and one retry on a
+  connection error; invalid output gets at most one retry quoting the error; the assistant may
+  make at most 6 tool calls per question, the A-tools Coordinator 8. Every call and tool call
+  writes an `audit_log` row (model, purpose, duration, input and output tokens, images, attempt),
+  never the API key or document images.
 - **Read-only.** Tools never write decisions or change an application's status.
-- **Reason codes are an enum.** The final-answer schema is built per application: its
-  `reason_codes` may only be this application's flag codes, its `MODEL_DRIVER:<term>` codes and
-  the general reasons. The school server enforces it: told to use two invented codes, both models
-  returned only allowed codes (3 of 3 trials each), while without the enum they copied the
-  invented codes every time. Step 8 checks the codes again. The enum guarantees a valid code,
-  not a fitting one: a model pushed toward an invalid code picks some allowed code instead.
-- **Retry limits.** Connection or timeout errors: 1 retry per call. Invalid output (Document
-  Reader reply, Coordinator final answer): 1 retry with the error message. So no call is
-  attempted more than twice for either reason. Every attempt is an audit row with its attempt
-  number and, for a retry, the error that caused it.
-- **Bounded.** The orchestrator checks every call (known tool, the current application only);
-  anything else returns an error to the model and counts toward the limit: **8 calls** for the
-  Coordinator, **6** per assistant question. Every LLM call and tool call writes an `audit_log`
-  row with actor `model` (model name, purpose, duration, tool calls), never the API key or
-  document images.
-- **Numbers are checked.** Code compares every number in the Coordinator's explanation, a pattern
-  finding or an assistant answer with the tool results (allowing normal rounding). A failed
-  Coordinator check marks the case for review; a failed assistant answer is shown with a warning.
+- **Numbers are checked.** Code compares every number in a recommendation's explanation, a Mode
+  A finding or an assistant answer with its sources (the snapshot, Kev's scores, tool results),
+  allowing normal rounding. A failed recommendation check marks the case `VALIDATION_FAILED`; an
+  assistant answer with unverified numbers is shown with a warning.
+- **Reason codes are an enum** in Mode A's schema (this application's flag codes,
+  `MODEL_DRIVER:<term>` codes and the general reasons), checked again in step 8; Kev's reason
+  codes come from the same list by construction (Q2 asks only about applicable codes).
+
+**Tracing (optional, local).** With `PHOENIX_ENABLED=true`, `tracing.py` sends OpenTelemetry
+spans to a local Phoenix server (`python -m phoenix.server.main serve`, http://localhost:6006):
+a root CHAIN span per workflow run (`run_id`, application id), a CHAIN span per step, an LLM span
+per `llm.chat` call (model, purpose, text messages, token counts, attempt, error) and per Kev
+request, AGENT spans for the A-tools Coordinator and the assistant, TOOL spans for every tool call
+and every outbox send. Each audit row written inside a span stores its `trace_id`, so a Phoenix
+trace and the official audit log can be matched. Off by default (a no-op tracer); spans never
+carry the API key, headers or page images; any tracing error is swallowed, so tracing can't break
+the app. `audit_log` stays the official record.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph UI["Streamlit dashboard (app/)"]
-    P1["1 Portfolio overview"]
-    P2["2 Model"]
-    P3["3 Score an applicant"]
-    P4["4 Officer review queue"]
-    P5["5 Audit log"]
-    CHAT["Assistant chat panel<br/>assistant.py"]
+  subgraph TEAM["System boundary: the team's computer"]
+    subgraph UI["Dashboard process: streamlit run app/Home.py"]
+      P3["3 Score an applicant<br/>records an event"]
+      P4["4 Officer review queue<br/>HUMAN CHECKPOINT: decisions, approvals"]:::human
+      P6["6 Operations<br/>monitor, interventions, timeline"]
+      PO["1 Portfolio · 2 Model · 5 Audit log"]
+      CHAT["Assistant chat<br/>assistant.py · query.py"]
+    end
+    INBOX[/"inbox/ JSON + documents<br/>simulated webhook (event source)"/]:::simulated
+    subgraph WK["Worker process: python worker.py"]
+      EVQ["events.py · claim, dedupe, timers"]
+      WF["workflow.py · steps 1 to 9<br/>extraction.py · consistency.py · snapshot.py"]
+      DEC["decision.py<br/>Mode B official · Mode A shadow"]
+      OBX["outbox.py · approval re-check,<br/>idempotency key, lookup before retry"]
+      SM["state_machine.py"]
+    end
+    KEV[("Kev 4B · llama.cpp<br/>localhost:8000")]:::local
+    PHX[("Phoenix (optional)<br/>localhost:6006 · traces")]:::local
+    subgraph STATE["State and logs (SQLite, WAL)"]
+      DB[("loans.db: applications, documents, fields, flags,<br/>risk_scores, snapshots, recommendations, kev_judgments,<br/>officer_reviews, approvals, outbox, events, controls")]
+      AUD[("audit_log · append-only<br/>run_id, tokens, trace_id")]
+      UP[("uploads/ · applicant files")]
+      MOD[("models/ · EBM .pkl + .json")]
+    end
+    subgraph RCV["Simulated external systems (separate store)"]
+      NS["notice service"]:::simulated
+      CB["core banking"]:::simulated
+      RDB[("receiver.db")]:::simulated
+    end
   end
-  subgraph WF["Workflow (code)"]
-    W["workflow.py<br/>steps 1 to 9, resume, re-run"]
-    DR["document_reader.py"]
-    PR["pattern_review.py"]
-    CO["coordinator.py"]
-    VA["validation.py"]
-    CA["calculations.py"]
-    RS["risk_scorer.py"]
-  end
-  LLMC["llm.py<br/>one client, retries, audit"]
-  SRV[("School LLM server<br/>Ollama API")]:::external
-  MOD[("models/<br/>EBM .pkl + .json")]
-  subgraph DB["SQLite: loans.db"]
-    HL[("historical_loans")]:::simulated
-    APPT[("applicants · applications<br/>documents · extracted_fields")]
-    RES[("calculations · flags · risk_scores<br/>recommendations · officer_reviews")]
-    AUD[("audit_log<br/>append-only")]
-  end
-  UP[("uploads/<br/>applicant files")]
-  KAG["Kaggle dataset<br/>synthetic"]:::simulated
-  SAM["make_samples.py → samples/<br/>generated documents"]:::simulated
-  EV["eval/run_cases.py<br/>on a database copy"]
-  BUREAU["Credit bureau connection"]:::planned
-  SCANS["Real scanned documents"]:::planned
-  P3 --> W
-  P4 --> W
-  CHAT --> LLMC
-  W --> DR & PR & CO & VA & CA & RS
-  DR & PR & CO --> LLMC
-  LLMC --> SRV
-  RS --> MOD
-  W --> APPT & RES & AUD
-  W --> UP
-  P1 --> HL
-  P2 --> MOD
-  P5 --> AUD
-  KAG -->|"load_data.py"| HL
-  HL -->|"train_ebm.py"| MOD
-  SAM --> EV
-  EV --> W
-  BUREAU -.-> W
-  SCANS -.-> DR
+  LLM[("School LLM server · Ollama API<br/>outside the team's control")]:::external
+  BUREAU["Credit bureau, real notice and core banking APIs,<br/>sign-in, a database server for several workers"]:::planned
+  P3 -->|"application_submitted"| DB
+  INBOX --> EVQ
+  P4 -->|"review_decision, notice_approval"| DB
+  P6 -->|"cancel, pause, retry"| DB
+  DB --> EVQ --> WF --> DEC
+  WF --> SM
+  DEC -->|"typed questions"| KEV
+  DEC -.->|"shadow only"| LLM
+  WF -->|"vision fallback only"| LLM
+  CHAT --> LLM
+  CHAT -->|"read-only SQL"| DB
+  EVQ --> OBX -->|"send_notice, book_loan, lookup"| NS & CB
+  NS & CB --> RDB
+  WF --> DB & AUD & UP
+  WF --> MOD
+  WF -.-> PHX
+  BUREAU -.-> WF
   subgraph LEGEND["Legend"]
-    LA["built and in use"]
-    LB["simulated"]:::simulated
-    LC["planned, not built"]:::planned
-    LD[("external service")]:::external
+    LA["implemented"]
+    LH["human checkpoint"]:::human
+    LS["simulated"]:::simulated
+    LL[("local model service")]:::local
+    LE[("external service")]:::external
+    LP["planned, not built"]:::planned
   end
+  classDef human fill:#efe9f8,stroke:#6a4fa0,color:#4d327a
   classDef simulated fill:#fff7e0,stroke:#b07415,stroke-dasharray: 6 3,color:#5c3800
   classDef planned fill:#f2f2f2,stroke:#898781,stroke-dasharray: 2 3,color:#52514e
   classDef external fill:#e3f3ef,stroke:#2b7a68,color:#1d5c4f
+  classDef local fill:#f3e8fb,stroke:#7b3fa6,color:#4f2470
 ```
 
-Dashed orange boxes are simulated (the synthetic Kaggle dataset and the generated sample
-documents); dotted grey boxes are planned and not built (a credit bureau connection, real scanned
-documents).
+The dashboard and the worker are separate processes that share only the database: the
+dashboard records events and never performs an external action (rule 16); the worker applies
+events and carries out approved actions. State lives in `loans.db` (every result, event,
+approval and outbox action), applicant files in `uploads/`, and the record of what happened in
+`audit_log` (append-only). The receiver keeps its own `receiver.db`, which nothing else reads.
+Kev and Phoenix run locally; the only service outside the team's computer is the school LLM
+server. Dashed orange: simulated (the receiver, the inbox webhook, plus the synthetic dataset and
+generated documents); dotted grey: planned, not built.
 
 ```
 loan_system/
-├── db.py               SQLAlchemy models, get_engine() (SQLite settings, triggers), load_historical(), log()
+├── db.py               SQLAlchemy models, get_engine() (SQLite settings, migrations, triggers), log()
+├── settings.py         The configurable settings and their duration overrides
+├── state_machine.py    Application states, allowed transitions, transition()
+├── events.py           Events: record (dedupe by event_id), claim, reclaim, finish
+├── worker.py           The worker: inbox, timers, events, outbox (python worker.py [--once])
+├── workflow.py         Steps 1 to 9 in order, resume, re-run
+├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback
+├── document_reader.py  Qwen vision reader and step 3 validation
+├── consistency.py      Consistency checks across documents
 ├── calculations.py     Financial Calculator and rule checks (RULES)
-├── train_ebm.py        Target check, EBM training, fairness report, graph data for the Model page
 ├── risk_scorer.py      RiskScorer and latest_model_path()
-├── llm.py              The one client for the school LLM server (Ollama API)
-├── documents.py        Document storage (uploads/<application_id>/), SHA-256, page rendering
-├── document_reader.py  Workflow steps 2 and 3
-├── pattern_review.py   Workflow steps 5b and 5c
-├── coordinator.py      Workflow step 7: tools and the bounded tool-calling loop
+├── snapshot.py         Input snapshot, hash, case_summary
+├── decision.py         Decision modes: Kev (official), Qwen Mode A (evaluation, shadow)
+├── kev.py              Kev 4B client, kev_judgments, the kev_scores_wide view
+├── coordinator.py      A-tools: the tool-calling Coordinator over the snapshot (evaluation only)
 ├── validation.py       Number check, step 8 output validation, step 9 gatekeeper
-├── workflow.py         Steps 1 to 9 in order, used by the dashboard and the evaluation
-├── assistant.py        The chat assistant and its read-only tools
-├── state_machine.py    Application states and allowed transitions
+├── oversight.py        Roles, proposals, notices, approvals, decisions
+├── outbox.py           Executing approved actions safely
+├── queue_priority.py   The one review queue: rule tiers, Kev scores, aging
+├── monitor.py          The Operations monitor and the waiting-time fairness aggregate
+├── timeline.py, timeline_chart.py   The run timeline
+├── llm.py              The one client for the school LLM server (Ollama API)
+├── tracing.py          Optional Phoenix tracing (no-op unless PHOENIX_ENABLED=true)
+├── assistant.py, query.py           The chat assistant and query_data
+├── documents.py        Document storage (uploads/<application_id>/), SHA-256, page rendering
 ├── receiver/           Simulated external systems (notice service, core banking), own receiver.db
-├── make_samples.py     Fictional test documents and an answer key (samples/)
-├── eval/               run_cases.py (evaluation on a database copy), README, results/
-├── load_data.py        Loads the Kaggle dataset into loans.db (provided)
-├── app/Home.py, app/shared.py, app/pages/1_…5_…   The Streamlit dashboard
-├── models/             Trained models (git-ignored)
-├── models_experiments/ Experiment models (git-ignored)
-├── uploads/            Applicant documents (git-ignored)
-├── samples/            Generated sample documents (git-ignored)
+├── train_ebm.py, load_data.py (provided), make_samples.py
+├── eval/               run_cases.py, run_m3_cases.py, speed_test.py, compare_m3.py,
+│                       run_query_eval.py, cost_model.py, query_questions.json, prices/, results/
+├── app/                Home.py, shared.py, pages/1_ to 6_ (the dashboard)
+├── samples/            Fictional sample documents marked SAMPLE (committed)
+├── docs/               Timeline images, production.md
+├── models/, models_experiments/, uploads/, inbox/   (git-ignored)
 └── requirements.txt, .env.example
 ```
 
@@ -691,21 +768,29 @@ effect. Failures can be injected (`set_faults`): fail the next N requests, add a
 process a request but lose its confirmation. The Operations page shows what the receiver has
 done.
 
-**The 11 tables** (one SQLite file, `loans.db`)
+**Tables** (`loans.db`)
 
 | Table | Holds |
 |---|---|
 | `historical_loans` | The 45,000-row training dataset, loaded by `load_data.py` |
 | `applicants` | One row per person (latest profile); age and gender are stored for fairness checks only |
-| `applications` | One row per loan request, with status and current workflow step |
+| `applications` | One row per loan request, with status (state machine), current step and run id |
 | `documents` | File path, original name, type, size, SHA-256 and page count (not the file) |
-| `extracted_fields` | Each extracted value with its page, the model, `needs_review` and `verified_by_human` |
+| `extracted_fields` | Each extracted value with its page, `method` (text, ocr, vision, officer, code), `needs_review` and `verified_by_human` |
 | `calculations` | Each metric with its inputs, formula and assumptions |
-| `flags` | Rule and pattern flags with severity and evidence |
+| `flags` | Rule and consistency flags with severity and evidence (value and limit) |
 | `risk_scores` | Model version, default probability and every term's contribution |
-| `recommendations` | approve/deny/refer, reason codes, explanation, confidence, validation result, review marking and reasons |
-| `officer_reviews` | The officer's decision: the only place a final decision is recorded |
-| `audit_log` | Every action by code, model, tools and officers; append-only (ORM guard and SQLite triggers) |
+| `snapshots` | The input snapshot of each run and its hash |
+| `recommendations` | approve/deny/refer, reason codes, explanation, confidence, validation, marking and reasons, `mode`, `official`, `snapshot_hash` |
+| `kev_judgments` | One row per Kev keyword: question, options, scores, snapshot hash, purpose (decision or priority), duration |
+| `officer_reviews` | The officer's decision and role: the only place a final decision is recorded |
+| `approvals` | Each approval of an external action: action, target, content hash, who, role, expiry, used or expired |
+| `outbox` | External actions: idempotency key, payload, approval, status, attempts, lookups |
+| `events` | Every event: source event id (unique), type, payload, status, attempts, duplicates |
+| `controls` | Worker controls set through events (sending paused) |
+| `audit_log` | Every action by code, model, Kev, tools and officers, with run id and trace id; append-only (ORM guard and SQLite triggers) |
+
+The view `kev_scores_wide` has one row per application and one column per Kev keyword.
 
 ## Data
 
@@ -804,25 +889,53 @@ with the LLM; extraction accuracy 10/10 on both sampled applications; planted mi
 
 ### Milestone 3 test cases
 
-`eval/run_m3_cases.py` runs eight cases, each on its own copy of `loans.db` and a fresh
+`eval/run_m3_cases.py` runs nine cases, each on its own copy of `loans.db` and a fresh
 `receiver.db`, with real worker processes (killed and restarted where the case says so) and, for
-the restart case, a real Streamlit server opened in a headless browser. Results:
-[`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md) (decision step:
-Qwen; the cases are run again with Kev in Part H).
+the restart case, a real Streamlit server opened in a headless browser. Official decision mode:
+Kev. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md) (an
+earlier run with the Qwen decision step, 8 of 8 passing, is in `m3_cases_qwen.md`).
 
 | Case | Demonstrates | Verified by | Actual | Result |
 |---|---|---|---|---|
-| Approved run | Review completes; the approved actions occur | Receiver: exactly 1 loan, 1 approval notice | Case `completed`; 1 loan, 1 approval notice | pass |
+| Approved run | Review completes; the approved actions occur | Receiver: exactly 1 loan, 1 approval notice | Kev `approve`; case `completed`; 1 loan, 1 approval notice | pass |
 | Rejection | Action withheld; correct state | 0 loans; 1 adverse notice after its approval; `completed` | After the denial `denied` and no effect; after the notice approval 1 adverse notice, 0 loans, `completed` | pass |
 | Timeout | Unreviewed case escalates; expired approval isn't executed | `escalated`, then `expired`; 0 effects | Deadline (5 s in the test) → `escalated`; approval while sending was paused expired (4 s) → `expired`; after sending resumed still 0 effects | pass |
 | Duplicate event | Same inbox event and same approval event twice | One application, one approval, exactly 1 loan | 1 application; the second approval event counted as a duplicate; 1 loan | pass |
 | Lost confirmation | Booking processed, confirmation lost; worker killed and restarted | Lookup by key; still exactly 1 loan; outbox `confirmed` | Killed while the booking was `unconfirmed`; after the restart 1 lookup, `confirmed` after 1 attempt; 1 loan | pass |
-| Interrupted and resumed | Worker killed mid-workflow | Resumes from saved state; no step twice | Killed during pattern review; restarted worker reclaimed the event; `in_review`; no step completed twice | pass |
-| Pending review survives a restart | Worker and dashboard stopped and restarted | Same proposed action and snapshot hash; approval after the restart executes; 1 loan | Still `in_review`, content and snapshot hashes unchanged; the approval executed; 1 loan | pass |
-| Second approval | Loan above the limit | Waits for the senior officer; booked only after both approvals | $30,000: `awaiting_second_approval` with 0 loans after the loan officer; `completed` with 1 loan after the senior officer | pass |
+| Interrupted and resumed | Worker killed mid-workflow | Resumes from saved state; no step twice | Killed during the decision step; the restarted worker reclaimed the event; `in_review`; no step completed twice | pass |
+| Pending review survives a restart | Worker and dashboard stopped and restarted | Same proposed action and snapshot hash; approval after the restart executes; 1 loan | Still `in_review`, content and snapshot hashes unchanged; 2 worker and 2 dashboard starts recorded; the approval executed; 1 loan | pass |
+| Second approval | Loan above the limit | Waits for the senior officer; booked only after both approvals | $30,000: Kev `deny`, so the loan officer's approval also disagreed and the case went to `escalated` (senior queue) with 0 loans; `completed` with 1 loan after the senior officer | pass |
+| Kev stopped | Kev doesn't answer during the run | `refer`, `KEV_UNAVAILABLE`, no Qwen backup; the approval still executes | `refer`, `KEV_UNAVAILABLE`, 0 Qwen decision calls; after the officer's approval `completed`, 1 loan | pass |
 
 Durations are shortened for the timeout case (`REVIEW_DEADLINE_SECONDS`,
 `APPROVAL_EXPIRY_SECONDS`); every duration setting has seconds and minutes overrides for tests.
+The amount rule on its own (`awaiting_second_approval` when the recommendation agrees) was
+tested separately in Part D.
+
+### Speed test: Kev vs Qwen
+
+`eval/speed_test.py` timed only the decision step on the same 20 snapshots (S01 to S20), after
+one untimed warm-up call per model ([`speed_test.md`](eval/results/2026-11-04/speed_test.md)):
+
+| Mode | Model | Median s per application | Slowest s | Calls |
+|---|---|---|---|---|
+| B: Kev, Q1 to Q3 in one request | `ggml-org/Kev-4B-GGUF:Q8_0` (local) | 2.89 | 3.32 | 20 |
+| A: Qwen, one call on the case summary | `qwen3.5:35b` (school server) | 43.43 | 76.46 | 20 |
+
+**Kev is faster, by 15 times on the median.** Queue priority scoring (Kev, two questions) took a
+median of 2.46 s per case. The two modes' recommendations agreed on 14 of 20 snapshots. By the
+team's decision rule, Kev is therefore the only official decision mode.
+
+### query_data accuracy
+
+20 questions with known answers ([`eval/query_questions.json`](eval/query_questions.json)), on a
+database copy with 4 sample applications, `qwen3.5:35b`. A question is correct when the rows its
+`query_data` call returned equal the rows of the question's reference SQL (written for the test,
+never shown to the model). **First run: 18 of 20**: the model filtered `previous_default_on_file`
+with `true` and `loan_intent` with `venture` instead of the stored "Yes" and "VENTURE". After the
+tool description listed the exact category values (and an empty result returns them as a hint):
+**19 of 20** ([`query_eval.md`](eval/results/2026-11-04/query_eval.md)); the remaining miss
+(Q18) was the model giving up after a tool error and saying so, not a wrong number.
 
 ### Document Reader accuracy
 
@@ -927,12 +1040,11 @@ from that script.
 | 3 Extraction validation | Parsed or vision values; page count | Check schema, types, pay period, dates, pages; compute annual income = gross pay × periods per year | `extracted_fields` (value, page, confidence, `method`, `extraction_model`, `needs_review`), an `annual_income` row computed by code, and the statement's `transactions` row; audit `extraction_validation` (with the method per field) | Any failed check or null required field: `needs_review = True`. On a re-run: annual income recomputed from the current fields as a new row |
 | 4 Financial Calculator | Stored form values | `run_calculations`: loan-to-income, monthly payment, payment-to-income | `calculations` (metric, value, inputs, formula, assumptions); audit `calculations` | Income ≤ 0 or missing: ratios `None`; no term: 36 months assumed and recorded |
 | 5a Rule and consistency checks | Form values, calculations, documented income (pay stub `annual_income`), extracted fields and statement transactions | `check_rules` against `RULES`; `consistency.check` | `flags` (`source = rule` or `consistency`, severity, evidence with value and limit); audit `rule_check` and `consistency_check` (what each check saw, or why it couldn't run) | None needed: deterministic code |
-| 5b Pattern review | Current extracted fields of every document, plus form values (no images) | LLM looks for inconsistencies (JSON schema, thinking on) | Findings (not stored directly); audit LLM row | Reply not valid JSON: no findings, logged. Connection failure: `pattern review failed`, LLM error |
-| 5c Evidence check | Findings; the same data | `check_finding`: cited document and field exist; no number absent from the data | `flags` (`source = pattern`, `severity = warning`, description and cited values); audit `evidence_check` (kept and discarded) | Invalid findings discarded and logged; the LLM cannot create critical flags |
 | 6 Risk Scorer | Form values (the 8 model features) | `RiskScorer.score` with the EBM in `models/` | `risk_scores` (model version, probability, contribution per term); audit `risk_scoring` | Missing feature: error; the scorer refuses a model whose features differ from `train_ebm.FEATURES` |
-| 7 Decision Coordinator | `application_id` only; five read-only tools over the stored results of the current run | LLM tool loop (thinking on), then a final answer in a schema whose reason codes are an enum | Answer (recommendation, reason codes, explanation, confidence); audit LLM rows, one row per tool call, `recommendation written` | Invalid tool call: error to the model, counts toward the limit. 8 calls: loop stops, `TOOL_CALL_LIMIT_REACHED`. LLM error: `coordinator failed` |
-| 8 Output validation | Answer; this run's tool results; flags; probability | `validate_recommendation`: schema, reason codes, every number traced to a tool result, consistency | Audit `output_validation` (failures, attempts) | Schema or reason-code failure: 1 retry of the final answer. Still failing, or a number or consistency failure: `VALIDATION_FAILED`, recommendation kept |
-| 9 Review Gatekeeper | Flags, validation result, `needs_review` markers, confidence, call limit, LLM errors | `gatekeeper` decides whether to mark the case | `recommendations` (recommendation, reason codes, explanation, confidence, `passed_validation`, `marked_for_additional_review`, `review_reasons`); `status = in_review`; audit `gatekeeper` and `status` | Every case goes to the officer; without a usable LLM answer the recommendation is `refer` |
+| 6b Input snapshot | The current run's stored results | `snapshot.build`, `case_summary` | `snapshots` (data, hash); audit `snapshot` | Built once per run; Re-run checks builds a new one (new hash), so earlier approvals no longer match |
+| 7 Decision | The snapshot (its case summary) only | Kev: Q1 to Q3 in one `/v1/systemone` request. Shadow: one Qwen call with the summary | `kev_judgments` (one row per keyword); audit `kev request`, `decision recorded` (and `shadow decision recorded`) | Kev error: 1 retry on a connection error or timeout, then `KEV_UNAVAILABLE`, recommendation `refer`. Qwen: fixable reply 1 retry |
+| 8 Output validation | Answer; the snapshot and the case summary (and Kev's scores) as number sources; flags; probability | `validate_recommendation` | Audit `output_validation` (failures, attempts, mode) | `VALIDATION_FAILED`, recommendation kept |
+| 9 Review Gatekeeper | The decision records, flags, `needs_review` markers, confidence | `gatekeeper`, `_recommendation_row`; then `queue_priority.score_case` | `recommendations` (official and shadow, `mode`, `snapshot_hash`); `status = in_review` or `escalated`; audit `gatekeeper`; priority `kev_judgments` | Every case goes to the officer; without a usable answer the recommendation is `refer`. Kev down for priority: logged, the queue orders by rules |
 | 10 Loan officer review | Everything above, the documents (hash-checked), the officer's name | Verify or correct fields; optionally Re-run checks; decide | `extracted_fields.verified_by_human`; `officer_reviews` (decision, reason codes, notes); `status = approved / denied / pending_applicant`; audit rows `human:<name>` | Name always required; deny needs a reason code; a decision is refused if the case is no longer in review |
 
 ## Design decision records

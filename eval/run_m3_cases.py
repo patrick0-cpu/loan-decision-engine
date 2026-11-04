@@ -28,6 +28,17 @@ CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
 sys.path.insert(0, str(ROOT))
 
 
+def _real_db() -> Path:
+    """The real loans.db, read from .env itself: after a case activates its copy, DATABASE_URL in
+    the environment points at that copy, and the next case must not copy it."""
+    from dotenv import dotenv_values
+    url = (dotenv_values(ROOT / ".env").get("DATABASE_URL") or "sqlite:///loans.db").replace("sqlite:///", "")
+    return Path(url) if Path(url).is_absolute() else ROOT / url
+
+
+REAL_DB = _real_db()
+
+
 class Env:
     """One case's isolated copy: loans.db, receiver.db, inbox, uploads."""
 
@@ -37,11 +48,7 @@ class Env:
         self.db = self.dir / "loans.db"
         self.receiver = self.dir / "receiver.db"
         self.inbox = self.dir / "inbox"
-        from dotenv import load_dotenv
-        load_dotenv(ROOT / ".env")
-        real = os.getenv("DATABASE_URL", "sqlite:///loans.db").replace("sqlite:///", "")
-        real = Path(real) if Path(real).is_absolute() else ROOT / real
-        src = sqlite3.connect(f"file:{real}?mode=ro", uri=True)
+        src = sqlite3.connect(f"file:{REAL_DB}?mode=ro", uri=True)
         dst = sqlite3.connect(self.db)
         src.backup(dst)
         dst.close()
@@ -368,7 +375,7 @@ def case_interrupted(env: Env) -> dict:
     w = env.worker_start()
     step = env.wait(lambda: (r := env.q("select current_step from applications where source_event_id="
                                         "'m3-interrupted'")) and r[0]["current_step"] in
-                    ("pattern_review", "coordinator", "decision", "risk_scoring") and r[0]["current_step"],
+                    ("consistency_check", "risk_scoring", "snapshot", "decision") and r[0]["current_step"],
                     timeout=600, every=0.2)
     env.kill(w)
     a = app_id_for(env, "m3-interrupted")
@@ -471,22 +478,55 @@ def case_second_approval(env: Env) -> dict:
     drop(env, "S06", "m3-second", amount=30000)
     env.worker_once()
     a = app_id_for(env, "m3-second")
+    rec = env.q("select recommendation from recommendations where application_id=? and official is not 0", a)
     decide(env, a, "approve", "Ann Officer", "loan_officer")
     env.worker_once()
     waiting = evidence(env, a)
+    approvals_before = env.q("select role from approvals where application_id=?", a)
     decide(env, a, "approve", "Sam Senior", "senior_officer")
     env.worker_once()
     ev = evidence(env, a)
-    ok = (waiting["status"] == "awaiting_second_approval" and waiting["receiver"]["loans"] == 0
+    # Waiting for the senior officer: awaiting_second_approval (the amount rule), or escalated when
+    # the loan officer's approval also disagrees with the recommendation (D2); either way nothing
+    # is booked until the senior officer approves.
+    ok = (waiting["status"] in ("awaiting_second_approval", "escalated") and waiting["receiver"]["loans"] == 0
           and ev["status"] == "completed" and ev["receiver"]["loans"] == 1)
     return dict(input="S06 for $30,000 (above SECOND_APPROVAL_ABOVE = 25,000); loan officer approves, then "
                       "the senior officer", ok=ok,
-                actual=f"after the loan officer: {waiting['status']}, receiver {waiting['receiver']['loans']} loans; "
-                       f"after the senior officer: {ev['status']}, receiver {ev['receiver']['loans']} loan",
+                actual=f"recommendation {rec[0]['recommendation'] if rec else None}; after the loan officer: "
+                       f"{waiting['status']}, receiver {waiting['receiver']['loans']} loans, approvals "
+                       f"{[r['role'] for r in approvals_before]}; after the senior officer: {ev['status']}, "
+                       f"receiver {ev['receiver']['loans']} loan",
                 evidence=ev, interpretation=(
                     "Draft: a large loan waits for the senior officer and is booked only after both "
                     "approvals; the execution check also requires a senior approval for bookings above the "
                     "limit. Roles are chosen by name, not authenticated. Next: real sign-in."))
+
+
+def case_kev_stopped(env: Env) -> dict:
+    drop(env, "S06", "m3-kev-stopped")
+    out = env.worker_once(KEV_BASE_URL="http://localhost:8999")  # nothing listens there
+    a = app_id_for(env, "m3-kev-stopped")
+    rec = env.q("select recommendation, review_reasons, mode from recommendations where application_id=? "
+                "and official is not 0", a)
+    qwen_calls = env.q("select count(*) n from audit_log where application_id=? and step='decision' "
+                       "and actor='model'", a)[0]["n"]
+    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    env.worker_once(KEV_BASE_URL="http://localhost:8999")
+    ev = evidence(env, a)
+    r0 = rec[0] if rec else {}
+    ok = (r0.get("recommendation") == "refer" and "KEV_UNAVAILABLE" in (r0.get("review_reasons") or "")
+          and qwen_calls == 0 and ev["status"] == "completed" and ev["receiver"]["loans"] == 1)
+    return dict(input="S06 inbox file with Kev stopped (KEV_BASE_URL to a closed port); the officer "
+                      "approves", ok=ok,
+                actual=f"recommendation {r0.get('recommendation')} ({r0.get('mode')}), reasons "
+                       f"{r0.get('review_reasons')}; Qwen decision calls {qwen_calls}; after the approval "
+                       f"{ev['status']}, receiver {ev['receiver']['loans']} loan",
+                evidence=ev, interpretation=(
+                    "Draft: with Kev down there is no recommendation and no Qwen backup: the case is "
+                    "saved with its calculations, rules and score, recommended refer and marked "
+                    "KEV_UNAVAILABLE, and the officer's decision still goes through the normal "
+                    "approval and outbox path. Next: none."))
 
 
 CASES = [
@@ -507,6 +547,8 @@ CASES = [
      "restart executes; receiver: exactly 1 loan", case_pending_restart),
     ("Second approval", "Loan above the limit", "Waits for the senior officer; booked only after both approvals",
      case_second_approval),
+    ("Kev stopped", "Kev doesn't answer during the run", "refer, KEV_UNAVAILABLE, no Qwen backup; the "
+     "officer's approval still executes once", case_kev_stopped),
 ]
 
 
@@ -598,7 +640,8 @@ def main():
                                                   indent=1, default=str))
     lines = [f"# Milestone 3 test cases ({date})", "",
              "Each case ran on its own copy of `loans.db` and a fresh `receiver.db`, with real worker "
-             "processes. Interpretations are drafts for the team to review.", "",
+             "processes. Official decision mode: Kev 4B (`DECISION_MODE=kev`). Interpretations are "
+             "drafts for the team to review.", "",
              "| Case | Demonstrates | Verified by | Actual | Result | Seconds |", "|---|---|---|---|---|---|"]
     for r in results:
         lines.append(f"| {r['case']} | {r['demonstrates']} | {r['expected']} | {r['actual']} | "

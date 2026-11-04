@@ -245,3 +245,31 @@ def receiver_view():
 
 
 receiver_view()
+
+
+# ------------------------------------------------------------------ shadow mode (evaluation)
+def shadow_view():
+    from db import Recommendation
+    with Session(engine()) as s:
+        rows = s.scalars(select(Recommendation).where(Recommendation.official.is_(False))
+                         .order_by(Recommendation.id.desc()).limit(100)).all()
+        out = []
+        for r in rows:
+            off = s.scalars(select(Recommendation).where(
+                Recommendation.application_id == r.application_id,
+                Recommendation.snapshot_hash == r.snapshot_hash,
+                Recommendation.official.is_(True))).first()
+            out.append({"Case": r.application_id, "Snapshot": (r.snapshot_hash or "")[:12],
+                        "Official mode": off.mode if off else "", "Official": off.recommendation if off else "",
+                        "Shadow mode": r.mode, "Shadow": r.recommendation,
+                        "Agree": "yes" if off and off.recommendation == r.recommendation else "NO"})
+    st.subheader("Shadow mode (evaluation only)")
+    st.caption("With SHADOW_MODE=true the other decision mode also runs on the same snapshot; its "
+               "record is unofficial and shown only here. A disagreement escalates the case.")
+    if out:
+        st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch")
+    else:
+        st.caption("No shadow records.")
+
+
+shadow_view()

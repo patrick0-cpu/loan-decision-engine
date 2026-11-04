@@ -128,3 +128,45 @@ def build(session: Session, now: Optional[datetime] = None) -> tuple[list[QueueI
             i.order_key = (i.tier, -i.critical, -i.waiting.total_seconds())
     items.sort(key=lambda i: i.order_key)
     return items, "ordered by Kev" if by_kev else "ordered by rules"
+
+
+def score_case(session: Session, app: Application) -> Optional[dict]:
+    """H5: ask Kev for the case's priority scores once per snapshot (conflict, delay_risk), when
+    it enters the queue. Reuses Mode B's consistency scores for `conflict` when they exist for
+    the same snapshot. Kev unavailable: logged, and the queue falls back to rule order."""
+    import kev
+    from db import log
+    from snapshot import case_summary
+    snap = app.current_snapshot
+    if snap is None or app.status not in WAITING_STATES:
+        return None
+    if kev_scores(session, app):
+        return None  # already scored for this snapshot
+    decided = kev.stored(session, app.id, snap.hash, purpose="decision")
+    questions = {"delay_risk": {"type": "noul", "instructions":
+                                "Would delaying the review of this case risk an error?"}}
+    reused = None
+    if "consistent_income" in decided and "consistent_employment" in decided:
+        reused = round(1 - min(decided["consistent_income"], decided["consistent_employment"]), 4)
+    else:
+        questions["conflict"] = {"type": "noul", "instructions":
+                                 "Is the evidence in this case conflicting?"}
+    try:
+        kev.ask(session, application_id=app.id, snapshot_hash=snap.hash, purpose="priority",
+                state={"case": case_summary(snap.data)}, questions=questions,
+                step="queue_priority")
+    except kev.KevUnavailable as exc:
+        log(session, "queue_priority", "code", "priority not scored: Kev unavailable", app.id,
+            error=str(exc))
+        return None
+    if reused is not None:
+        session.add(KevJudgment(application_id=app.id, snapshot_hash=snap.hash,
+                                purpose="priority", keyword="conflict",
+                                question="Is the evidence in this case conflicting?",
+                                scores={"reused_from": ["consistent_income",
+                                                        "consistent_employment"]},
+                                score=reused, duration_seconds=0))
+        log(session, "queue_priority", "code", "conflict reused from Mode B", app.id,
+            conflict=reused, snapshot_hash=snap.hash)
+    session.flush()
+    return kev_scores(session, app)

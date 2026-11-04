@@ -66,7 +66,16 @@ def _fail(s: Session, action: OutboxAction, error: str) -> None:
 
 
 def process_action(engine, action_id: str) -> str:
-    """Advance one outbox action by one step. Returns what happened."""
+    """Advance one outbox action by one step, inside a TOOL span ("outbox send") when tracing
+    is on. Returns what happened."""
+    import tracing
+    with tracing.span("outbox send", "TOOL", action_id=action_id) as sp:
+        result = _process_action(engine, action_id)
+        sp.set(result=result)
+        return result
+
+
+def _process_action(engine, action_id: str) -> str:
     max_attempts = int(settings.number("RECEIVER_MAX_ATTEMPTS"))
     base_delay = settings.number("RECEIVER_RETRY_DELAY_SECONDS")
     with Session(engine) as s:

@@ -471,14 +471,71 @@ def show_recommendation(rec):
         validation = "not validated (no LLM recommendation)"
     else:
         validation = "✅ passed" if rec.passed_validation else "⚠️ failed"
-    st.markdown(f"{icon} **{rec.recommendation.upper()}**{confidence} · validation: {validation}")
+    mode = {"kev": "Kev 4B (mode B)", "qwen": "Qwen on the case summary (mode A)"}.get(
+        rec.mode or "", rec.mode or "earlier workflow")
+    st.markdown(f"{icon} **{rec.recommendation.upper()}**{confidence} · validation: {validation}"
+                f" · decision mode: {mode}")
     if rec.explanation:
         st.markdown(f"> {rec.explanation}")
-        st.caption("Written by the Decision Coordinator (LLM) from tool results only. Every number "
-                   "in it was checked against those results by code.")
+        if rec.mode == "kev":
+            st.caption("Filled in by code from the input snapshot and Kev's scores (a template; "
+                       "no generated text). Every number was checked by code.")
+        else:
+            st.caption("Written by the LLM from the case summary only. Every number in it was "
+                       "checked against the input snapshot by code.")
+    show_kev_scores(rec.application_id)
     st.caption(f"Reason codes: {', '.join(rec.reason_codes) or 'none'}")
     if rec.review_reasons:
         st.markdown("**Review reasons:** " + "; ".join(rec.review_reasons))
+
+
+def kev_score_row(application_id: int) -> dict:
+    """The case's row of the kev_scores_wide view (latest snapshot), or {} (never calls Kev)."""
+    from sqlalchemy import text
+    try:
+        with engine().connect() as c:
+            row = c.execute(text("SELECT * FROM kev_scores_wide WHERE application_id = :a"),
+                            {"a": application_id}).mappings().first()
+    except Exception:  # noqa: BLE001 - the view exists only once Kev has answered
+        return {}
+    return {k: v for k, v in dict(row or {}).items()
+            if k not in ("application_id", "snapshot_hash") and v is not None}
+
+
+def kev_level(keyword: str, score: float):
+    """'amber' when a Kev score asks for attention, from fixed thresholds (like the monitor)."""
+    import settings
+    t = settings.number("KEV_ATTENTION_THRESHOLD")
+    if keyword.startswith("consistent_"):
+        return "amber" if score <= 1 - t else None
+    if keyword in ("conflict", "delay_risk") or keyword.startswith("reason_") or keyword == "rec_deny":
+        return "amber" if score >= t else None
+    return None
+
+
+def show_kev_scores(application_id: int):
+    scores = kev_score_row(application_id)
+    if not scores:
+        return
+    rows = [{"Keyword": k, "Score": f"{v:.2f}" + (" !" if kev_level(k, v) else ""),
+             "Asks": ("recommendation (Q1)" if k.startswith("rec_") else
+                      "principal adverse reason (Q2)" if k.startswith("reason_") else
+                      "documents consistent (Q3)" if k.startswith("consistent_") else
+                      "queue priority (H5)")} for k, v in scores.items()]
+    df = pd.DataFrame(rows)
+
+    def style(d):
+        return [["background-color: rgba(237,161,0,0.25); font-weight: 600; text-align: right"
+                 if c == "Score" and kev_level(k, scores[k]) else
+                 ("text-align: right; font-variant-numeric: tabular-nums" if c == "Score" else "")
+                 for c in d.columns] for k in d["Keyword"]]
+    with st.expander(f"Kev's scores for this snapshot ({len(scores)} keywords)"):
+        st.dataframe(df.style.apply(lambda d: pd.DataFrame(style(d), index=d.index,
+                                                           columns=d.columns), axis=None),
+                     hide_index=True, width="stretch")
+        st.caption("From the kev_scores_wide view (one column per keyword). Amber with \"!\": a "
+                   "score that asks for attention (KEV_ATTENTION_THRESHOLD). Kev never sees "
+                   "gender or age, and its scores never change a calculation.")
 
 
 def show_application(app: Application):
@@ -604,6 +661,32 @@ def page_layout():
     return main
 
 
+def show_query(q: dict):
+    """A query_data result: how the question was read, the table, and the chosen chart."""
+    st.caption("Read as: " + q["reading"])
+    df = pd.DataFrame(q["rows"])
+    if df.empty:
+        st.caption("No rows.")
+        return
+    st.dataframe(df, hide_index=True, width="stretch")
+    groups = q["spec"]["group_by"]
+    if q["chart"] != "none" and groups:
+        label = groups[0] if len(groups) == 1 else None
+        if label is None:
+            df["group"] = df[groups[0]].astype(str) + " · " + df[groups[1]].astype(str)
+            label = "group"
+        if q["chart"] == "pie":
+            fig = go.Figure(go.Pie(labels=df[label].astype(str), values=df["value"]))
+        elif q["chart"] == "line":
+            fig = go.Figure(go.Scatter(x=df[label].astype(str), y=df["value"], mode="lines+markers"))
+        else:
+            fig = go.Figure(go.Bar(x=df[label].astype(str), y=df["value"]))
+        fig.update_layout(height=260, margin=dict(l=10, r=10, t=10, b=10))
+        st.plotly_chart(fig, width="stretch", key=f"q-{id(q)}")
+    if q.get("note"):
+        st.caption(q["note"])
+
+
 def chat_panel():
     from assistant import ask
 
@@ -628,6 +711,8 @@ def chat_panel():
                 st.markdown(turn["content"])
                 if turn.get("warning"):
                     st.warning(turn["warning"], icon="⚠️")
+                for q in turn.get("queries") or []:
+                    show_query(q)
                 if turn.get("tools"):
                     st.caption("Tools: " + ", ".join(turn["tools"]))
     question = st.chat_input("Ask about the data or an application", key="chat-input")
@@ -649,8 +734,11 @@ def chat_panel():
                                    + ". They don't match any tool result; check before relying "
                                    "on them.") if answer.unsupported_numbers else None
                         tools = [c["tool"] for c in answer.tool_calls]
+                        queries = answer.queries
                     except Exception as exc:  # the page keeps working without the assistant
                         text, warning, tools = "Assistant unavailable right now.", str(exc)[:300], []
+                        queries = []
         history += [{"role": "user", "content": question},
-                    {"role": "assistant", "content": text, "warning": warning, "tools": tools}]
+                    {"role": "assistant", "content": text, "warning": warning, "tools": tools,
+                     "queries": queries}]
         st.rerun()

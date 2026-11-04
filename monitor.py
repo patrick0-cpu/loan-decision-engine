@@ -164,3 +164,39 @@ def matching(items: list[Item], kind: Optional[str], column: Optional[str]) -> l
     elif column == "Failed":
         its = [i for i in its if i.kind == KINDS[4]]
     return its
+
+
+MIN_GROUP = 100  # gender and age appear only as aggregates over groups of at least this size
+
+
+def waiting_by_group(s: Session, now: Optional[datetime] = None) -> dict[str, list[dict]]:
+    """Fairness of waiting (H5): median hours from entering the review queue to the first
+    officer decision (or until now, if still waiting), by applicant gender and age band. Groups
+    under MIN_GROUP cases are counted but their median is not shown. These attributes are never
+    given to Kev or the risk model; they are read here only for this aggregate."""
+    now = now or utcnow()
+    waits: list[tuple[Optional[str], Optional[int], float]] = []
+    for app in s.scalars(select(Application)).all():
+        entered = [a.created_at for a in app.audit_logs if a.step == "state"
+                   and (a.details or {}).get("state_to") in ("in_review", "escalated")]
+        if not entered:
+            continue
+        start = min(entered)
+        decided = [r.decided_at for r in app.officer_reviews if r.decided_at]
+        end = min(decided) if decided else now
+        waits.append((app.applicant.gender, app.applicant.age, (end - start).total_seconds() / 3600))
+
+    def band(age):
+        if age is None:
+            return "not recorded"
+        return "<25" if age < 25 else "25-34" if age < 35 else "35-49" if age < 50 else "50+"
+
+    out = {}
+    for name, key in (("gender", lambda w: w[0] or "not recorded"), ("age band", lambda w: band(w[1]))):
+        groups: dict[str, list[float]] = {}
+        for w in waits:
+            groups.setdefault(key(w), []).append(w[2])
+        out[name] = [{"group": g, "cases": len(v),
+                      "median_wait_h": round(statistics.median(v), 2) if len(v) >= MIN_GROUP else None}
+                     for g, v in sorted(groups.items())]
+    return out

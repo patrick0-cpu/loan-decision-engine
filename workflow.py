@@ -6,20 +6,22 @@
     3  extraction validation     code (computes annual income)
     4  Financial Calculator      code
     5a rule checks               code, plus consistency checks across the documents (code)
-    5b pattern review            LLM (JSON schema, thinking on)
-    5c evidence check            code
-    6  Risk Scorer               ML (EBM)
-    7  Decision Coordinator      LLM (tool-calling loop, at most 8 calls; 1 retry on invalid answer)
+    6  Risk Scorer               ML (EBM), then the input snapshot (code)
+    7  decision                  Kev 4B (typed questions), the only official mode; with
+                                 SHADOW_MODE=true Qwen (one call on the case summary) also runs,
+                                 unofficial. Both read only the snapshot
     8  output validation         code
-    9  Review Gatekeeper         code
+    9  Review Gatekeeper         code; then Kev scores the case's queue priority (H5)
     10 loan officer review       human, on the review page (never here)
 
 Run state lives in the database, not in memory: every step commits its results (and an audit
 row) as soon as it finishes and updates applications.current_step. continue_application() looks
 at what the current run has already saved and runs only the missing steps, so the same code
 serves a fresh run, a Resume after an interruption, and a Re-run after an officer's correction.
-If the LLM is unavailable, the application is still saved with calculations, rule checks and the
-risk score, and marked LLM_UNAVAILABLE for additional review.
+If Kev is unavailable, there is no recommendation and no Qwen backup: the application is saved
+with calculations, rule checks and the risk score, recommended refer, and marked
+KEV_UNAVAILABLE for additional review. The school server is needed only for the vision fallback
+of the Document Reader (and the chat assistant).
 """
 import os
 import time
@@ -32,26 +34,29 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import consistency
+import decision
 import llm
+import queue_priority
+import settings
+import tracing
 from calculations import FORMULAS, CalcResult, check_rules, run_calculations
-from coordinator import coordinate, documented_income, stored_form
+from coordinator import documented_income, stored_form
 from db import (Applicant, Application, AuditLog, Calculation, ExtractedField, Flag,
                 Recommendation, RiskScore, log, utcnow)
 from document_reader import PERIODS_PER_YEAR
 from documents import DOC_TYPES, DocumentError, save_document
 from extraction import extract_document
-from pattern_review import run_pattern_review
 from snapshot import build as build_snapshot
 from state_machine import can, transition
-from validation import gatekeeper, validate_recommendation
+from validation import gatekeeper
 
 REQUIRED_FIELDS = ["full_name", "person_income", "person_education", "person_home_ownership",
                    "loan_amnt", "loan_intent", "loan_int_rate", "credit_score",
                    "previous_loan_defaults_on_file"]
 OPTIONAL_FIELDS = ["loan_percent_income", "term_months"]
 STEPS = ["Completeness check", "Document Reader", "Extraction validation", "Calculations",
-         "Rule checks", "Pattern review", "Risk score", "Decision Coordinator",
-         "Output validation", "Gatekeeper"]
+         "Rule checks", "Consistency checks", "Risk score", "Decision", "Output validation",
+         "Gatekeeper"]
 # Applicant profile columns and the form fields they come from.
 PROFILE = {"education": "person_education", "annual_income": "person_income",
            "employment_years": "person_emp_exp", "home_ownership": "person_home_ownership",
@@ -71,7 +76,7 @@ def _run(run_id: Optional[str] = None):
             yield rid
 
 # finish() names some steps differently from begin(); map them for the timeline.
-STEP_ALIAS = {"risk_score": "risk_scoring", "coordinator_and_validation": "coordinator"}
+STEP_ALIAS = {"risk_score": "risk_scoring"}
 
 Progress = Callable[[str, str, str], None]  # (step, state: running/done/skipped/failed, detail)
 
@@ -209,10 +214,59 @@ def llm_problem(app: Application) -> Optional[str]:
             return a.details.get("reason")
         if a.step == "extraction_validation" and (a.details or {}).get("error"):
             return a.details["error"]
-        if (a.step, a.action) in (("pattern_review", "pattern review failed"),
-                                  ("coordinator", "coordinator failed")):
-            return a.details.get("error")
     return None
+
+
+OFFICIAL_MODES = ("kev",)  # the speed test made Kev the only official mode (Part K, item 4)
+
+
+def decision_mode() -> str:
+    """The official decision mode. DECISION_MODE accepts only kev: Kev was 15 times faster
+    than Qwen on the decision step (eval/results/2026-11-04/speed_test.md), so by the team's
+    decision Mode A (qwen) and A-tools stay for evaluation only (Part K and SHADOW_MODE). Any
+    other value is ignored with a warning, and kev is used."""
+    mode = settings.get("DECISION_MODE").strip().lower()
+    if mode not in OFFICIAL_MODES:
+        import warnings
+        warnings.warn(f"DECISION_MODE={mode!r} is not an official mode; using kev "
+                      "(qwen runs only as the shadow mode, SHADOW_MODE=true)")
+        return "kev"
+    return mode
+
+
+def _recommendation_row(app: Application, recorded: dict, flags: list[dict], score,
+                        needs_review: bool, official: bool = True) -> Recommendation:
+    """The recommendation record of one decision mode (step 9). Without a usable answer the
+    recommendation is refer with the rule-based reason codes, marked with the mode's reason
+    (KEV_UNAVAILABLE, LLM_UNAVAILABLE, ...)."""
+    answer = recorded.get("answer")
+    usable = isinstance(answer, dict)
+    recommendation = answer.get("recommendation") if usable else None
+    if recommendation not in ("approve", "deny", "refer"):
+        recommendation = "refer"
+    confidence = answer.get("confidence") if usable else None
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool) \
+            or not 0 <= confidence <= 1:
+        confidence = None
+    explanation = None
+    if usable and isinstance(answer.get("reason_codes"), list):
+        reason_codes = [str(c) for c in answer["reason_codes"]]
+        explanation = str(answer.get("explanation") or "") or None
+    else:  # no usable answer: the reason codes from the rules and the model
+        ranked = sorted(score.contributions.items(), key=lambda kv: kv[1], reverse=True)
+        reason_codes = ([f"MODEL_DRIVER:{t}" for t, v in ranked if v > 0][:3]
+                        + [f["code"] for f in flags])
+    failures = recorded.get("failures") if usable else None
+    reasons = gatekeeper(flags=flags, validation_failures=failures,
+                         extraction_needs_review=needs_review, confidence=confidence,
+                         tool_limit_reached=False, llm_error=None)
+    reasons = list(dict.fromkeys(reasons + list(recorded.get("review_reasons") or [])))
+    return Recommendation(application_id=app.id, recommendation=recommendation,
+                          reason_codes=reason_codes, confidence=confidence,
+                          passed_validation=None if failures is None else not failures,
+                          marked_for_additional_review=bool(reasons), review_reasons=reasons,
+                          explanation=explanation, mode=recorded.get("mode"), official=official,
+                          snapshot_hash=recorded.get("snapshot_hash"))
 
 
 def _revalidate(s: Session, app: Application) -> None:
@@ -254,9 +308,14 @@ def continue_application(app_id: int, *, engine, scorer, model: Optional[str] = 
                          use_llm: bool = True,
                          progress: Optional[Progress] = None) -> WorkflowResult:
     """Run every step of the current run whose result is missing (steps 2 to 9)."""
-    with _run():
-        return _continue(app_id, engine=engine, scorer=scorer, model=model, use_llm=use_llm,
-                         progress=progress)
+    import tracing
+    from db import current_run_id
+    with _run(), tracing.span("workflow run", "CHAIN", run_id=current_run_id(),
+                              application_id=app_id) as sp:
+        result = _continue(app_id, engine=engine, scorer=scorer, model=model, use_llm=use_llm,
+                           progress=progress)
+        sp.set(status=result.status, steps_run=result.steps_run)
+        return result
 
 
 def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: bool,
@@ -268,9 +327,14 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
     ran: list[str] = []
     clock = time.monotonic()
 
+    step_spans: dict[str, Any] = {}
+
     def begin(step):  # saved before the step runs, so an interruption shows where it stopped
         app.current_step = step
         step_started[step] = utcnow()
+        if step not in step_spans:  # a CHAIN span per step (closed in finish)
+            cm = tracing.span(f"step: {step}", "CHAIN", step=step, application_id=app_id)
+            step_spans[step] = (cm, cm.__enter__())
         s.commit()
 
     def finish(step):
@@ -285,6 +349,9 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             started_at=start.isoformat() if start else None, ended_at=utcnow().isoformat(),
             duration_seconds=timings[step])
         s.commit()
+        opened = step_spans.pop(step, None) or step_spans.pop(STEP_ALIAS.get(step, ""), None)
+        if opened:
+            opened[0].__exit__(None, None, None)
 
     with Session(engine) as s:
         app = s.get(Application, app_id)
@@ -375,26 +442,9 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             s.commit()
             finish("consistency_check")
         report(STEPS[4], "done", ", ".join(f.code for f in app.current_flags
-                                           if f.source in ("rule", "consistency")) or "no flags")
-
-        # 5b-5c. Pattern review and evidence check
-        pattern_done = _ran(app, "evidence_check") or _ran(app, "pattern_review",
-                                                           "pattern review failed")
-        if llm_problem(app) is None and not pattern_done:
-            begin("pattern_review")
-            report(STEPS[5], "running", "")
-            try:
-                kept = run_pattern_review(s, app, form, model=model)
-                report(STEPS[5], "done", ", ".join(k["code"] for k in kept) or "no findings")
-            except llm.LLMError as exc:
-                log(s, "pattern_review", "code", "pattern review failed", app_id, error=str(exc))
-                report(STEPS[5], "failed", str(exc))
-            s.commit()
-            finish("pattern_review")
-        elif pattern_done:
-            report(STEPS[5], "done", "done earlier in this run")
-        else:
-            report(STEPS[5], "skipped", llm_problem(app))
+                                           if f.source == "rule") or "no flags")
+        report(STEPS[5], "done", ", ".join(f.code for f in app.current_flags
+                                           if f.source == "consistency") or "consistent")
 
         # 6. Risk score
         if app.current_risk_score is None:
@@ -427,83 +477,68 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
         flags = [{"code": f.code, "severity": f.severity, "source": f.source}
                  for f in app.current_flags]
 
-        # 7-8. Decision Coordinator and output validation (saved together, as one step)
-        def validator(answer, tool_results):
-            return validate_recommendation(answer, tool_results=tool_results, flags=flags,
-                                           default_probability=score.default_probability,
-                                           contribution_terms=score.contributions)
-
-        coordinator_done = _ran(app, "output_validation") or _ran(app, "coordinator",
-                                                                  "coordinator failed")
-        if llm_problem(app) is None and not coordinator_done:
-            begin("coordinator")
-            report(STEPS[7], "running", "")
-            out = coordinate(s, app, scorer=scorer, model=model, validator=validator)
-            if out.error:
-                log(s, "coordinator", "code", "coordinator failed", app_id, error=out.error)
-                report(STEPS[7], "failed", out.error)
-                report(STEPS[8], "skipped", "no recommendation to validate")
-            else:
-                log(s, "coordinator", "model", "recommendation written", app_id,
-                    answer=out.answer if out.answer is not None else out.raw_answer[:2000],
-                    tool_calls=out.tool_calls_used, limit_reached=out.limit_reached,
-                    final_attempts=out.final_attempts, retry_reason=out.retry_reason)
+        # 7-8. The decision step in the official mode, then output validation. Both modes read
+        # only the snapshot (rule 20); shadow mode runs the other one too, as unofficial.
+        snap = app.current_snapshot
+        mode = decision_mode()
+        if not _ran(app, "decision", "decision recorded"):
+            begin("decision")
+            report(STEPS[7], "running", f"mode {mode}")
+            res = decision.run(mode, s, app_id, snap.hash, snap.data, model=model,
+                               use_llm=llm_problem(app) is None)
+            log(s, "decision", "kev" if mode == "kev" else "model", "decision recorded", app_id,
+                official=True, snapshot_hash=snap.hash, **res.record())
+            if res.answer is not None:
                 log(s, "output_validation", "code",
-                    "validation passed" if not out.failures else "validation failed", app_id,
-                    failures=out.failures, attempts=out.final_attempts)
-                answer = out.answer if isinstance(out.answer, dict) else {}
-                report(STEPS[7], "done", f"{answer.get('recommendation', 'unparseable')} after "
-                       f"{out.tool_calls_used} tool calls")
-                report(STEPS[8], "failed" if out.failures else "done",
-                       "; ".join(out.failures) if out.failures else "passed")
+                    "validation passed" if not res.failures else "validation failed", app_id,
+                    failures=res.failures, attempts=res.attempts, mode=mode)
             s.commit()
-            finish("coordinator_and_validation")
-        elif llm_problem(app) is not None:
-            report(STEPS[7], "skipped", llm_problem(app))
-            report(STEPS[8], "skipped", "no recommendation to validate")
+            if settings.flag("SHADOW_MODE"):
+                other = "qwen" if mode == "kev" else "kev"
+                shadow = decision.run(other, s, app_id, snap.hash, snap.data, model=model,
+                                      use_llm=llm_problem(app) is None)
+                log(s, "decision", "kev" if other == "kev" else "model",
+                    "shadow decision recorded", app_id, official=False, snapshot_hash=snap.hash,
+                    **shadow.record())
+                s.commit()
+            finish("decision")
+        recorded = _last(app, "decision", "decision recorded").details
+        answer = recorded.get("answer")
+        report(STEPS[7], "failed" if recorded.get("error") else "done",
+               recorded.get("error") or f"{answer.get('recommendation')} (mode {recorded['mode']})")
+        report(STEPS[8], "skipped" if answer is None else "failed" if recorded.get("failures")
+               else "done", "no recommendation to validate" if answer is None
+               else "; ".join(recorded["failures"]) or "passed")
 
-        # 9. Gatekeeper and the recommendation row (never a decision)
+        # 9. Gatekeeper and the recommendation rows (never a decision)
         if app.current_recommendation is None:
             begin("gatekeeper")
-            written = _last(app, "coordinator", "recommendation written")
-            checked = (_last(app, "output_validation", "validation passed")
-                       or _last(app, "output_validation", "validation failed"))
-            answer = (written.details or {}).get("answer") if written else None
-            failures = (checked.details or {}).get("failures") if checked else None
-            limit = bool(written and written.details.get("limit_reached"))
-            usable = isinstance(answer, dict)
-            recommendation = answer.get("recommendation") if usable else None
-            if recommendation not in ("approve", "deny", "refer"):
-                recommendation = "refer"
-            confidence = answer.get("confidence") if usable else None
-            if not isinstance(confidence, (int, float)) or isinstance(confidence, bool) \
-                    or not 0 <= confidence <= 1:
-                confidence = None
-            explanation = None
-            if usable and isinstance(answer.get("reason_codes"), list):
-                reason_codes = [str(c) for c in answer["reason_codes"]]
-                explanation = str(answer.get("explanation") or "") or None
-            else:  # no usable LLM answer: the phase 1 reason codes
-                ranked = sorted(score.contributions.items(), key=lambda kv: kv[1], reverse=True)
-                reason_codes = ([f"MODEL_DRIVER:{t}" for t, v in ranked if v > 0][:3]
-                                + [f["code"] for f in flags])
-            reasons = gatekeeper(flags=flags, validation_failures=failures,
-                                 extraction_needs_review=needs_review,
-                                 confidence=confidence if usable else None,
-                                 tool_limit_reached=limit, llm_error=llm_problem(app))
-            s.add(Recommendation(application_id=app_id, recommendation=recommendation,
-                                 reason_codes=reason_codes, confidence=confidence,
-                                 passed_validation=None if failures is None else not failures,
-                                 marked_for_additional_review=bool(reasons),
-                                 review_reasons=reasons, explanation=explanation))
-            log(s, "gatekeeper", "code", "marked for additional review" if reasons
-                else "not marked", app_id, recommendation=recommendation, review_reasons=reasons)
+            shadow_row = _last(app, "decision", "shadow decision recorded")
+            official = _recommendation_row(app, recorded, flags, score, needs_review)
+            disagree = None
+            if shadow_row is not None:
+                unofficial = _recommendation_row(app, shadow_row.details, flags, score,
+                                                 needs_review, official=False)
+                s.add(unofficial)
+                if (recorded.get("answer") and shadow_row.details.get("answer")
+                        and unofficial.recommendation != official.recommendation):
+                    disagree = (f"MODES_DISAGREE:{recorded['mode']}={official.recommendation},"
+                                f"{shadow_row.details['mode']}={unofficial.recommendation}")
+                    official.review_reasons = list(official.review_reasons) + [disagree]
+                    official.marked_for_additional_review = True
+            s.add(official)
+            log(s, "gatekeeper", "code", "marked for additional review" if official.review_reasons
+                else "not marked", app_id, recommendation=official.recommendation,
+                review_reasons=official.review_reasons, mode=official.mode)
             app.current_step = "officer_review"
-            transition(s, app, "workflow_complete")
+            transition(s, app, "workflow_escalated" if disagree else "workflow_complete",
+                       **({"reason": disagree} if disagree else {}))
             if rerun:
-                _log_rerun_changes(s, app, recommendation)
+                _log_rerun_changes(s, app, official.recommendation)
             s.commit()
             finish("gatekeeper")
+            queue_priority.score_case(s, app)  # H5: Kev orders the queue (once per snapshot)
+            s.commit()
         elif app.status == "processing":  # everything was saved; only the hand-over was missing
             app.current_step = "officer_review"
             transition(s, app, "workflow_complete")

@@ -688,5 +688,10 @@ def log(session: Session, step: str, actor: str, action: str,
     """Add an audit_log row to the session. The caller commits."""
     entry = AuditLog(application_id=application_id, step=step, actor=actor, action=action,
                      details=details)
+    try:  # the trace id of the span this row was written in (None when tracing is off)
+        from tracing import current_trace_id
+        entry.trace_id = current_trace_id()
+    except Exception:  # noqa: BLE001 - tracing never breaks logging
+        pass
     session.add(entry)
     return entry

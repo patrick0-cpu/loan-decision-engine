@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SAMPLES = ROOT / "samples"
 ENGINES = []  # every engine opened on the copy, closed before the copy is deleted
 STEP_LABELS = ["completeness", "extraction_validation", "document_reader", "calculations",
-               "rule_check", "pattern_review", "risk_score", "coordinator_and_validation",
+               "rule_check", "consistency_check", "risk_score", "snapshot", "decision",
                "gatekeeper"]
 
 

@@ -121,7 +121,28 @@ def _write_audit(session: Optional[Session], application_id, step, purpose, deta
         s.commit()
 
 
-def chat(messages: list[dict], *, purpose: str, step: str = "llm",
+def chat(messages: list[dict], **kwargs) -> "LLMResponse":
+    """One LLM call (see _chat), inside an LLM span when tracing is on: model, purpose, the
+    text of the messages (never images or headers), token counts, attempt and error."""
+    import tracing
+    with tracing.span(f"llm: {kwargs.get('purpose')}", "LLM", **{
+            "llm.model_name": kwargs.get("model") or settings()["model_active"],
+            "purpose": kwargs.get("purpose"), "step": kwargs.get("step"),
+            "attempt": kwargs.get("attempt", 1), "images": len(kwargs.get("images") or []),
+            "input.value": tracing.text_messages(messages)}) as sp:
+        try:
+            r = _chat(messages, **kwargs)
+        except LLMError as exc:
+            sp.error(str(exc))
+            sp.set(error=str(exc))
+            raise
+        sp.set(**{"output.value": r.content, "llm.token_count.prompt": r.input_tokens,
+                  "llm.token_count.completion": r.output_tokens,
+                  "duration_seconds": r.duration_seconds})
+        return r
+
+
+def _chat(messages: list[dict], *, purpose: str, step: str = "llm",
          model: Optional[str] = None, images: Optional[list[bytes]] = None,
          schema: Optional[dict] = None, tools: Optional[list[dict]] = None,
          think: bool = False, session: Optional[Session] = None,

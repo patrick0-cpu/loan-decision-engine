@@ -389,3 +389,200 @@ Note on commits: Parts C, D and E share files (the worker, page 4, `oversight.py
   - `make_samples.py` now opens `loans.db` read-only. It only reads `historical_loans`, and it
     shouldn't trigger the schema migration.
 - Problems: none.
+
+### H1. Mode A: Qwen with the case summary — ✅ Done
+- Test (database copy, `test_h.py`): S06 with Mode A gave one official `qwen` record, `refer`,
+  validation passed. Its explanation cites the 2.4% probability and the pay frequency
+  inconsistency, and every number was traced to the snapshot. As a shadow on S04 it gave `deny`,
+  validation passed.
+- Changes: new `decision.py` (`run_qwen`, `schema_a`, `field_paths`, `allowed_codes`);
+  `workflow.py` (steps 7 and 8 rebuilt around the decision modes; pattern review removed);
+  `pattern_review.py` deleted.
+- README sections changed: "Workflow" (new diagram, control paragraph, branch table, steps),
+  "Step contracts", new "Decision modes, Kev and the assistant's tools".
+- Decisions:
+  - One call with thinking on, plus at most one retry on a schema or reason-code failure, the
+    same bound as before.
+  - Findings may cite only snapshot field paths (an enum in the schema, checked again in code),
+    and their numbers are checked like the explanation's.
+  - Pattern review is gone from the workflow: the code consistency checks (G2) and Mode A's
+    findings replace it.
+- Problems: none.
+
+### H2. Variant A-tools (evaluation only) — ✅ Done
+- Test: imports and runs in Part K (the tool loop is unchanged; its tools now return snapshot
+  data).
+- Changes: `coordinator.py`. `get_pattern_findings` is replaced by `get_consistency_checks`,
+  and the five tools (`snap_*`) read only the input snapshot. An AGENT span wraps the loop.
+- README sections changed: "Decision modes, Kev and the assistant's tools".
+- Decisions: the assistant keeps the database-reading `get_application` and `score_risk`, which
+  answer about any application.
+- Problems: none.
+
+### H3. Mode B: Kev 4B — ✅ Done
+- Test:
+  - Probe: `/health` returns `{"status":"ok"}`; `/v1/models` lists `ggml-org/Kev-4B-GGUF:Q8_0`
+    (output modality "decisions"); `/openapi.json` and `/docs` return 404. The format of
+    `POST /v1/systemone` came from the running service: a first request with `criteria` as a
+    list got HTTP 400 "criteria must be a non-empty object", and the object form answered in
+    0.65 s with probabilities, scores and `usage.input_tokens`.
+  - `test_h.py` on a database copy: S06 → `approve` (approve 0.82, deny 0.03, refer 0.15),
+    validation passed, 8 decision keywords. S04 (planted mismatch) → `deny` with reasons
+    INCOME_MISMATCH 0.93, LOAN_TO_INCOME_HIGH 0.87, PAYMENT_TO_INCOME_HIGH 0.79,
+    MODEL_DRIVER:loan_percent_income 0.79, `consistent_income` 0.16, marked
+    `CRITICAL_FLAG:INCOME_MISMATCH`.
+  - Every record carries the snapshot hash. `kev_scores_wide` has one row per application and
+    one column per keyword (decision and priority).
+  - Kev stopped (port 8999): `refer`, `KEV_UNAVAILABLE`, mode kev, and no Qwen decision call.
+  - Page 4 shows the scores from the view, colored, and "ordered by Kev".
+- Changes: new `kev.py` (`ask`, `stored`, `refresh_wide_view`, `wide_scores`); `decision.py`
+  (`run_kev`, `kev_questions`, `explain_kev`); `workflow.py` (`decision_mode`,
+  `_recommendation_row`); `app/shared.py` (`show_kev_scores`, mode shown with the
+  recommendation).
+- README sections changed: "Features", "Workflow", "Decision modes, Kev and the assistant's
+  tools".
+- Decisions:
+  - Q1 to Q3 go in one request.
+  - A choice question gives one row per option (`rec_approve`, `rec_deny`, `rec_refer`).
+  - Q2 asks about the snapshot's flag codes and top risk drivers. The reason codes are the top 4
+    scoring at least 0.5.
+  - The confidence is the chosen option's probability, so the gatekeeper's 0.7 rule applies to
+    Kev too.
+  - Kev's scores are accepted as number sources in step 8.
+  - The view is rebuilt from the distinct keywords whenever a new keyword is stored. It's a
+    view, not a table, so rule 24 isn't involved.
+- Problems: the first view used `snapshots.id`, but the table's key is `snapshot_id`; it now
+  picks the latest snapshot by `rowid`.
+
+### H4. Shared output and shadow mode — ✅ Done
+- Test: S04 with `SHADOW_MODE=true` gave two records (kev official, qwen unofficial) with the
+  same snapshot hash; both said `deny`, so there was no escalation. The disagreement path
+  (`MODES_DISAGREE`, `workflow_escalated` → `escalated`) is code-checked but no test sample
+  disagreed. The Operations page shows the shadow evaluation view.
+- Changes: `workflow.py` (shadow run, `_recommendation_row` for both, escalation);
+  `app/pages/6_Operations.py` (shadow view).
+- README sections changed: "Workflow", "Decision modes, Kev and the assistant's tools".
+- Decisions: the shadow record never counts as the current recommendation (`official = false`
+  is excluded) and appears only on the evaluation view.
+- Problems: none.
+
+### H5. Queue priority with Kev — ✅ Done
+- Test (database copy, same `test_h.py`):
+  - S04 (priority 0.84) ranks above S06 (0.41) in the same tier, once every case has scores
+    ("ordered by Kev").
+  - An expiring approval on the lowest-scored case (0.36) ranks first (tier 1) whatever the
+    scores.
+  - With a case that has no score (Kev was stopped for it), the queue says "ordered by rules".
+  - A queue refresh made no Kev call (audit count unchanged).
+  - `conflict` was reused from Mode B's consistency scores and logged ("conflict reused from
+    Mode B").
+  - The Needs attention column appears on the monitor once scores exist.
+- Changes: `queue_priority.py` (`score_case`); `workflow.py` (scores a case right after the
+  gatekeeper, once per snapshot); `monitor.py` (`waiting_by_group`); `app/pages/2_Model.py`
+  (new "Fairness of waiting" section, which renders on the database copy).
+- README sections changed: "Decision modes, Kev and the assistant's tools" (queue priority).
+- Decisions:
+  - The priority score is the higher of `conflict` and `delay_risk`, plus aging (+1 per full
+    review deadline waited).
+  - If any waiting case lacks a score, the whole queue uses the rule order, so cases with and
+    without scores are never mixed.
+- Problems: none. Note: the fairness of waiting can show only "not recorded" groups today. The
+  intake form doesn't collect gender or age, so applicants created through the workflow have
+  none. The aggregate shows a median only for groups of at least 100 cases.
+
+### K4. Speed test, Kev vs Qwen — ✅ Done
+- Test: `python eval/speed_test.py`, the same 20 snapshots (S01 to S20), only the decision step
+  timed, one untimed warm-up per model. **Mode B (Kev) median 2.89 s, slowest 3.32 s, 20 calls.
+  Mode A (Qwen `qwen3.5:35b`) median 43.43 s, slowest 76.46 s, 20 calls. Kev is 15.0 times
+  faster.** H5 priority scoring: median 2.46 s, slowest 2.52 s per case. The recommendations
+  agree on 14 of 20 (`eval/results/2026-11-04/speed_test.md`).
+- Changes: new `eval/speed_test.py`. Applied the team's decision: `workflow.decision_mode`
+  accepts only `kev` (another value is ignored with a warning), `.env.example`, README, and
+  workflow docstrings.
+- README sections changed: "Features", "Workflow", "Decision modes, Kev and the assistant's
+  tools".
+- Decisions:
+  - Per the team's rule, Kev being faster makes it the only official mode. There is no Qwen
+    backup when Kev is down (`KEV_UNAVAILABLE`, refer).
+  - Qwen keeps the chat assistant and the vision fallback. Mode A and A-tools stay in the code
+    for evaluation and `SHADOW_MODE` only.
+  - The dashboard had no mode selector to remove.
+- Problems: none.
+
+### I. `query_data` for the chat assistant — ✅ Done
+- Test: `python eval/run_query_eval.py`, 20 questions with known answers in
+  `eval/query_questions.json`, on a database copy with 4 sample applications (`qwen3.5:35b`).
+  - **Run 1: 18/20** (`eval/results/2026-11-04/query_eval_run1.md`). Q08 filtered
+    `previous_default_on_file eq true` instead of "Yes", and Q20 filtered `loan_intent eq
+    venture` instead of "VENTURE". Both returned no rows.
+  - After the exact category values were added to the tool description, plus a "No rows
+    matched…" hint with the allowed values: **run 2: 19/20**
+    (`eval/results/2026-11-04/query_eval.md`). Q18 failed because the model gave up after a
+    tool error and said so.
+  - Also checked by hand: a filter on gender is refused ("gender and age can only be group_by
+    columns"); gender groups carry the aggregate note.
+- Changes: new `query.py` (spec schema, `check`, `build`, `run`, read-only engine with a time
+  limit); `assistant.py` (`portfolio_stats` replaced by `query_data`; `Answer.queries`);
+  `app/shared.py` (`show_query`: the reading, the table and the chart in the chat panel); new
+  `eval/query_questions.json`, `eval/run_query_eval.py`.
+- README sections changed: "Features", "Decision modes, Kev and the assistant's tools".
+- Decisions:
+  - The expected answers are plain SQL written for the test; the model never sees them.
+  - A question counts as correct when the rows its `query_data` call returned equal the
+    expected rows (4 decimals).
+  - Gender and age are group-by only, with groups under 100 dropped (`HAVING COUNT(*) >= 100`).
+  - Row limit 200; a 5-second limit through SQLite's progress handler.
+- Problems: the first grading crashed on a null value; it now counts as a wrong answer.
+
+### J. Phoenix tracing (optional, local) — ✅ Done
+- Test (`test_j.py`, database copy, local Phoenix on port 6006):
+  - **Off:** the workflow runs and no audit row has a trace id.
+  - **On:** the workflow and an assistant question produced CHAIN (run and steps), LLM, AGENT
+    and TOOL spans in Phoenix; 23 of 26 audit rows carry a trace id that matches a Phoenix
+    trace, including every LLM row.
+  - The API key, `Authorization` headers and image data appear in no span.
+  - With Phoenix unreachable: 50 spans in 0.001 s, setup 0.28 s, the final flush at exit ~4 s,
+    no exception.
+- Changes: new `tracing.py`; spans in `llm.py` (`chat` wraps `_chat`), `kev.py`, `workflow.py`
+  (run and step spans), `coordinator.py`, `assistant.py`, `outbox.py`; `db.log` stores the
+  trace id; `requirements.txt`.
+- README sections changed: "Decision modes, Kev and the assistant's tools" (tracing), "Setup".
+- Decisions:
+  - Package names checked: `arize-phoenix` 21.0.0, `arize-phoenix-otel` 0.17.2,
+    `openinference-semantic-conventions` 0.1.43. None of the 111 dependencies changed numpy,
+    pandas, SQLAlchemy or Streamlit.
+  - `tracing.py` sets up the OpenTelemetry SDK with Phoenix's OTLP/HTTP endpoint and project
+    attribute directly, instead of calling `phoenix.otel.register`: importing `phoenix.otel`
+    took 7.8 s on every process start.
+  - Spans are exported in batches and flushed at exit.
+  - The trace id is set when the audit row is created, not when it's flushed. Rows are often
+    flushed after their span has closed.
+- Problems: the first test read spans with `px.Client`, which no longer exists; it now uses
+  `phoenix.client.Client(...).spans.get_spans_dataframe`.
+
+### F1 (again). Milestone 3 cases with Kev as the official mode — ✅ Done
+- Test: `python eval/run_m3_cases.py` after H3 and the speed test, **9 of 9 pass**
+  (`eval/results/2026-11-04/m3_cases.md`). This includes the new "Kev stopped" case: `refer`,
+  `KEV_UNAVAILABLE`, 0 Qwen decision calls, and the officer's approval still executes once.
+  The Qwen-mode run (8 of 8) is kept as `m3_cases_qwen.md`. The timeline images in `docs/` come
+  from this run.
+- Changes: `eval/run_m3_cases.py` (the Kev-stopped case; the second approval case accepts
+  `escalated` as waiting for the senior officer; each case copies the real `loans.db`).
+- README sections changed: "Evaluation" ("Milestone 3 test cases", new "Speed test" and
+  "query_data accuracy").
+- Decisions: with Kev, S06 at $30,000 is recommended `deny`, so the loan officer's approval
+  also disagrees and the case is escalated (D2) rather than waiting in
+  `awaiting_second_approval`. Both wait for the senior officer, and nothing was booked before
+  them. The amount rule alone was tested in Part D.
+- Problems: **found the cause of the extra "worker started" rows** (F1 above). After the first
+  case, `os.environ["DATABASE_URL"]` pointed at that case's copy, and `load_dotenv` doesn't
+  override a variable that is already set, so each later case copied the *previous case's*
+  database. The cases were not isolated from each other; the real `loans.db` was never touched
+  (checked: still 1 audit row, 0 applications). The real path is now read from `.env` itself
+  once, and the restart case records exactly 2 worker and 2 dashboard starts. The earlier
+  results (8 of 8 with Qwen) came from that chained setup; the Kev run above is the clean one.
+
+Note on commits: Parts H and J share files (the tracing spans sit in `llm.py`, `kev.py`,
+`workflow.py`, `coordinator.py` and `outbox.py`), so they were committed together, with the K4
+speed test and the Kev rerun of the F cases. Part I was committed on its own; its chat-panel
+display (`app/shared.py`) is in the H and J commit.

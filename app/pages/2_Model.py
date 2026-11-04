@@ -3,8 +3,9 @@ from datetime import datetime
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from sqlalchemy.orm import Session
 
-from shared import (REFERENCE_LINE, SERIES_1, SERIES_2, no_model_warning, page_layout,
+from shared import (REFERENCE_LINE, SERIES_1, SERIES_2, engine, no_model_warning, page_layout,
                     pair_heatmap, scorer, shape_chart, style_bars, term_label)
 
 st.set_page_config(page_title="Model", page_icon="🧠", layout="wide")
@@ -183,6 +184,30 @@ fig.update_xaxes(title="Mean absolute contribution (log-odds)")
 st.plotly_chart(style_bars(fig, height=60 + 28 * len(shown)), width="stretch", key="importance")
 st.caption("The EBM learns one shape function per feature plus pairwise interaction terms "
            "(shown as A × B).")
+
+import monitor  # noqa: E402
+
+st.subheader("Fairness of waiting (review queue)")
+st.caption("Median hours from entering the review queue to the first officer decision (or until "
+           "now), by applicant gender and age band, from the applications in this database. Only "
+           f"groups of at least {monitor.MIN_GROUP} cases show a median. Gender and age are never "
+           "given to Kev, which orders the queue, nor to the risk model; they are read here only "
+           "for this aggregate.")
+with Session(engine()) as _s:
+    _waits = monitor.waiting_by_group(_s)
+_l, _r = st.columns(2)
+for _col, _name in ((_l, "gender"), (_r, "age band")):
+    with _col:
+        st.markdown(f"**By {_name}**")
+        _df = pd.DataFrame(_waits[_name])
+        if _df.empty:
+            st.caption("No reviewed or waiting applications yet.")
+        else:
+            _df["median_wait_h"] = _df["median_wait_h"].map(
+                lambda v: f"{v:.2f}" if v is not None else f"(fewer than {monitor.MIN_GROUP} cases)")
+            st.dataframe(_df.rename(columns={"group": "Group", "cases": "Cases",
+                                             "median_wait_h": "Median wait (h)"}),
+                         hide_index=True, width="stretch")
 
 st.subheader("Fairness report (test set)")
 fair = meta["fairness"]

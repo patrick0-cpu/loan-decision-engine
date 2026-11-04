@@ -28,8 +28,8 @@ SYSTEM_PROMPT = f"""You are the Decision Coordinator in a loan decision support 
 recommendation for a human loan officer, who always makes the final decision. You never approve
 or deny a loan yourself.
 
-Use the tools to read the application's stored results: get_application, run_calculations,
-check_rules, get_pattern_findings and score_risk. Each takes only the application_id. You may
+Use the tools to read the application's input snapshot: get_application, run_calculations,
+check_rules, get_consistency_checks and score_risk. Each takes only the application_id. You may
 make at most {MAX_TOOL_CALLS} tool calls in total.
 
 Rules:
@@ -39,7 +39,7 @@ Rules:
 - Recommend "approve" only if there are no critical flags and the default probability is below
   0.5. Recommend "deny" only with supporting flags or a high default probability. Otherwise, or if
   something is missing or uncertain, recommend "refer".
-- reason_codes may only contain: flag codes returned by check_rules or get_pattern_findings,
+- reason_codes may only contain: flag codes returned by check_rules or get_consistency_checks,
   MODEL_DRIVER:<term> for a term in the score's contributions, or one of
   {", ".join(GENERAL_REASONS)}.
 - The explanation is 2 to 5 plain sentences for the officer. Gender and age are not used by the
@@ -60,8 +60,9 @@ TOOLS = [{"type": "function", "function": {
                              "inputs and assumptions."),
         ("check_rules", "Rule flags with severity, the actual value and the limit it was "
                         "compared to. Uses documented income from the pay stub."),
-        ("get_pattern_findings", "Verified pattern-review findings with the document fields "
-                                 "they cite."),
+        ("get_consistency_checks", "Consistency flags between the documents and the form "
+                                   "(deposits vs income, pay frequency vs deposits, employer "
+                                   "name), each with its value and limit."),
         ("score_risk", "The model's default probability, baseline log-odds, every term's "
                        "contribution, top risk drivers and protective factors, model version."),
     ]]
@@ -231,10 +232,52 @@ def tool_score_risk(session: Session, app: Application, scorer=None) -> dict:
     }
 
 
+# The A-tools variant's tools read only the input snapshot (rule 20), like the official modes.
+def _snapshot(app: Application) -> dict:
+    snap = app.current_snapshot
+    if snap is None:
+        return {}
+    return snap.data
+
+
+def snap_get_application(session: Session, app: Application, scorer=None) -> dict:
+    d = _snapshot(app)
+    return {k: d.get(k) for k in ("application_id", "loan", "form", "documented_income",
+                                  "documents")} if d else {"error": "no input snapshot"}
+
+
+def snap_run_calculations(session: Session, app: Application, scorer=None) -> dict:
+    d = _snapshot(app)
+    return {"calculations": d.get("calculations", []),
+            "formulas": FORMULAS} if d else {"error": "no input snapshot"}
+
+
+def snap_check_rules(session: Session, app: Application, scorer=None) -> dict:
+    d = _snapshot(app)
+    if not d:
+        return {"error": "no input snapshot"}
+    return {"flags": [dict(f, **(f.get("evidence") or {})) for f in d["flags"] if f["source"] == "rule"],
+            "limits": d.get("rule_limits")}
+
+
+def snap_get_consistency_checks(session: Session, app: Application, scorer=None) -> dict:
+    d = _snapshot(app)
+    if not d:
+        return {"error": "no input snapshot"}
+    return {"flags": [dict(f, **(f.get("evidence") or {})) for f in d["flags"]
+                      if f["source"] == "consistency"],
+            "note": "Computed by code from the documents and the form."}
+
+
+def snap_score_risk(session: Session, app: Application, scorer=None) -> dict:
+    d = _snapshot(app)
+    return d.get("risk") or {"error": "no risk score in the snapshot"} if d else {"error": "no input snapshot"}
+
+
 TOOL_FUNCTIONS = {
-    "get_application": tool_get_application, "run_calculations": tool_run_calculations,
-    "check_rules": tool_check_rules, "get_pattern_findings": tool_get_pattern_findings,
-    "score_risk": tool_score_risk,
+    "get_application": snap_get_application, "run_calculations": snap_run_calculations,
+    "check_rules": snap_check_rules, "get_consistency_checks": snap_get_consistency_checks,
+    "score_risk": snap_score_risk,
 }
 
 
@@ -255,6 +298,16 @@ class CoordinatorResult:
 
 def run_tool(session: Session, app: Application, call: dict, scorer, purpose: str,
              allowed: set[str]) -> tuple[str, dict]:
+    import tracing
+    name = (call.get("function") or {}).get("name")
+    with tracing.span(f"tool: {name}", "TOOL", **{"tool.name": name, "application_id": app.id}) as sp:
+        out = _run_tool(session, app, call, scorer, purpose, allowed)
+        sp.set(ok="error" not in out[1])
+        return out
+
+
+def _run_tool(session: Session, app: Application, call: dict, scorer, purpose: str,
+              allowed: set[str]) -> tuple[str, dict]:
     """Check one tool call, run it if valid, and write its audit row. Returns (name, result)."""
     fn = call.get("function") or {}
     name, args = fn.get("name"), fn.get("arguments") or {}
@@ -279,6 +332,16 @@ Validator = Callable[[Any, list[dict]], list[str]]
 
 def coordinate(session: Session, app: Application, scorer=None, model: Optional[str] = None,
                validator: Optional[Validator] = None) -> CoordinatorResult:
+    """The A-tools variant (evaluation only), inside an AGENT span when tracing is on."""
+    import tracing
+    with tracing.span("coordinator (A-tools)", "AGENT", application_id=app.id) as sp:
+        out = _coordinate(session, app, scorer, model, validator)
+        sp.set(tool_calls=out.tool_calls_used, error=out.error)
+        return out
+
+
+def _coordinate(session: Session, app: Application, scorer=None, model: Optional[str] = None,
+                validator: Optional[Validator] = None) -> CoordinatorResult:
     """Run the tool loop, then ask for the final answer. validator(answer, tool_results) is the
     step 8 check; if it reports failures the model can fix (schema, reason code), the final
     answer is requested once more with those failures quoted."""
