@@ -10,3 +10,7 @@ kagglehub
 requests
 pypdfium2
 fpdf2
+pdfplumber
+rapidocr
+onnxruntime
+kaleido

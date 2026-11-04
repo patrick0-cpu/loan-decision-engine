@@ -301,3 +301,91 @@ Note on commits: Parts C, D and E share files (the worker, page 4, `oversight.py
   before the first run. The zoomed image starts at the restart just before the review.
 - Problems: the first export squeezed the review and execution phase into a few pixels at the
   end of a long run; added the zoomed image.
+
+### G1. Extraction chain — ✅ Done
+- Test:
+  - Parser alone against the answer keys: S01 to S20 (40 PDFs) read by the text layer **and**
+    by OCR of the rendered pages, 0 mismatches each way. S21 to S25 (new layouts and the two
+    photos), 0 mismatches.
+  - Workflow on a database copy (`test_g.py`): S06 and S21 read fully by `text`; S24's photo
+    pay stub by `ocr` and its PDF statement by `text`; S25's photo statement by `ocr`. Every
+    field equals the answer key.
+  - A blank image as the pay stub: with `no_llm`, every field `needs_review`, "left for the
+    officer", no vision call, `EXTRACTION_NEEDS_REVIEW`. With `hybrid`, 1 vision call, the stub's
+    fields get `method = vision`, and the readable statement stays `text`.
+- Changes: new `extraction.py` (text layer, OCR, label parser, transactions, the chain);
+  `document_reader.py` split into `vision_read` and `save_fields` (`read_document`, the vision
+  reader for every field, kept for Part K); `workflow.py` (step 2 uses the chain and runs even
+  when the LLM is down); `requirements.txt` (pdfplumber, rapidocr, onnxruntime, kaleido).
+- README sections changed: intro, "Features", the workflow diagram (step 2, the fallback
+  branch), "Branch conditions", "Steps", "Step contracts".
+- Decisions:
+  - RapidOCR's current package is `rapidocr` (3.10.0) with `onnxruntime`; its models ship
+    inside the package, so nothing is downloaded at run time (rule 15).
+  - A PDF page with fewer than 40 characters of text counts as a scan.
+  - The text layer keeps only horizontal, dark characters (pdfplumber reported the rotated
+    light-grey watermark as upright). OCR drops steeply rotated boxes and straightens a slight
+    tilt by the boxes' median angle before grouping them into lines.
+  - The vision fallback reads the document but only the failing fields take its values.
+  - Bank statement transaction lines are stored as a `transactions` field (not reviewed) for
+    the consistency checks.
+- Problems: the S25 photo's amounts landed on separate lines from their dates (1.5° tilt); fixed
+  with the tilt correction. New wordings ("Every week", "Once a month") were added to the pay
+  frequency parser. A patch briefly wrote real newlines into an f-string in
+  `document_reader.py` (fixed; see F1 for its side effect).
+
+### G2. Consistency checks — ✅ Done
+- Test (database copy): S23 gets `EMPLOYER_NAME_INCONSISTENT` (warning, `consistency`). S21
+  (new layout, deposits fit) gets no consistency flag. S01 keeps `INCOME_MISMATCH` (critical,
+  rule) and gets `PAY_FREQUENCY_INCONSISTENT`: weekly pay but 2 deposits in 30 days.
+- Changes: new `consistency.py`; `workflow.py` (a `consistency_check` step after the rules);
+  reason texts in `oversight.py`, `app/shared.py` (applicable rule) and `assistant.py`.
+- README sections changed: "Features", "Branch conditions", "Steps", "Step contracts".
+- Decisions:
+  - Stated vs documented income stays the existing `INCOME_MISMATCH` rule, not repeated.
+  - Deposits are net pay, so the deposits check allows 55% to 125% of stated monthly gross.
+  - The pay frequency check allows floor to ceiling of the expected count over the statement
+    days.
+  - The employer check runs only when a deposit names an employer.
+  - All three are `warning` flags. Their tolerances are constants in `consistency.py`, not
+    `RULES`, which is unchanged.
+- Problems: none. Note for the team: the original samples always have 2 payroll deposits, so
+  weekly and monthly samples now get `PAY_FREQUENCY_INCONSISTENT`. That is a real inconsistency
+  in how those documents were generated, not a false positive of the check.
+
+### G3. Input snapshot and case summary — ✅ Done
+- Test: every G test run stored one snapshot (64-character hash) after the risk score;
+  `case_summary` rendered the loan request, incomes and documents (with the deposit lines), the
+  calculations with their limits, the rule and consistency flags with values and limits, and
+  the risk score with its drivers, with no name, gender or age (checked in the test). The
+  summary of S21 is in the test output.
+- Changes: `snapshot.py` (`case_summary`).
+- README sections changed: "Features". The decision modes that read it are documented in Part H.
+- Decisions: the snapshot was added in Part D (approvals bind to its hash); Re-run checks
+  starts a new run, so it builds a new snapshot, and Resume keeps the run's snapshot because its
+  inputs don't change. The summary prints only fields the snapshot holds (the stored form keeps
+  the model's columns, not years of employment or credit history length).
+- Problems: the first summary printed "Years of employment: None"; fixed as above.
+
+### G4. Test samples for extraction — ✅ Done
+- Test: SHA-256 of all 41 files in `samples/` recorded before any change
+  (`samples/originals.sha256`). A full run of the changed `make_samples.py` into a scratch
+  folder reproduced all 41 byte for byte (`sha256sum -c`: 41 OK). `--only-new` then wrote S21 to
+  S25 into `samples/` (identical to the full run's), and the originals still match (41 OK);
+  `answer_key.json` is unchanged.
+- Changes: `make_samples.py` (`originals`, `new_samples`, `--new-seed`, `--only-new`, a
+  read-only database connection); `samples/` (11 new files, `answer_key_new.json`,
+  `originals.sha256`); `.gitignore` (`samples/` is no longer ignored); new `.gitattributes`
+  (`samples/** -text`, so git stores and checks out the files byte for byte and the recorded
+  hashes hold on every platform).
+- README sections changed: "Test data", "Setup".
+- Decisions:
+  - The new answers are a separate file, `answer_key_new.json`. Adding a section inside
+    `answer_key.json` would have changed its hash.
+  - New rows are drawn from rows the originals didn't use.
+  - S21 to S23 use the new layout. S24 is the original layout with a photo pay stub (JPEG).
+    S25 is an original pay stub with a photo of the new one-page statement (PNG). S23 carries
+    a planted employer mismatch.
+  - `make_samples.py` now opens `loans.db` read-only. It only reads `historical_loans`, and it
+    shouldn't trigger the schema migration.
+- Problems: none.

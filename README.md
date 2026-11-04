@@ -1,7 +1,8 @@
 # Loan Decision Support System
 
 A prototype that helps a loan officer review loan applications. It reads the applicant's pay
-stub and bank statement with a vision LLM, runs the financial calculations and rule checks in
+stub and bank statement (text layer, then OCR, then a vision LLM only for what those can't
+read), runs the financial calculations and rule checks in
 plain code, estimates the probability of default with an Explainable Boosting Machine (EBM), and
 has an LLM write a recommendation from those results through read-only tools. Everything is
 stored in a serverless SQLite database and shown in a Streamlit dashboard.
@@ -29,8 +30,15 @@ Add these images under `docs/` (not included yet):
 
 ## Features
 
-- **Document Reader:** a vision LLM extracts fields from a pay stub and a bank statement (PDF,
-  PNG or JPG) with a JSON schema; code validates every field and computes annual income.
+- **Document Reader (extraction chain):** per document, the PDF text layer (pdfplumber), or
+  OCR (RapidOCR, local) for scans and photos, feeds a parser that finds fields by their labels and
+  positions; only fields still missing or failing validation go to the fallback: Qwen vision
+  (`EXTRACTION_MODE=hybrid`) or the officer (`no_llm`). Each field records its method (`text`,
+  `ocr`, `vision`, `officer`). Code validates every field and computes annual income.
+- **Consistency checks** in code: stated vs documented income, deposits vs stated income, pay
+  frequency vs the deposit pattern, and the employer named in the deposits vs the pay stub.
+- **Input snapshot and case summary:** after the risk score, the shared facts of the run are
+  stored and hashed; the decision step reads only their plain-text case summary.
 - **Financial Calculator and rule checks** in plain code: loan-to-income, monthly payment,
   payment-to-income, and seven rules with thresholds from the dataset analysis.
 - **Pattern review:** an LLM looks for inconsistencies across documents; code keeps only findings
@@ -76,16 +84,14 @@ flowchart TD
   T(["Trigger: loan officer submits the form<br/>+ pay stub + bank statement on page 3"]):::human
   T --> S1["1 · Completeness check<br/>CODE · start_application"]:::code
   S1 -->|"a document missing, or not PDF/PNG/JPG, or over 10 MB"| X1(["STOP · stopped_incomplete<br/>missing items listed"]):::endst
-  S1 -->|"complete"| L{"LLM server answers /api/tags?<br/>CODE · llm.available"}:::code
-  L -->|"no"| SKIP["LLM steps skipped<br/>marked LLM_UNAVAILABLE"]:::code
-  SKIP --> S4
-  L -->|"yes"| S2["2 · Document Reader<br/>LLM · vision · JSON schema · thinking off"]:::llm
-  S2 -->|"fixable problem: invalid JSON, missing field,<br/>wrong type or format · 1 retry with the errors"| S2
+  S1 -->|"complete"| S2["2 · Document Reader: text layer (pdfplumber)<br/>or OCR (RapidOCR) → parser · CODE"]:::code
   S2 --> S3["3 · Extraction validation<br/>CODE · checks fields, computes annual income"]:::code
-  S3 -->|"any check fails or required field null<br/>(after 1 retry)"| NR["field needs_review"]:::code
+  S3 -->|"a required field missing or failing,<br/>EXTRACTION_MODE=hybrid and LLM answers"| V["Vision fallback for those fields<br/>LLM · JSON schema · thinking off · 1 retry"]:::llm
+  V --> S3
+  S3 -->|"still failing, or no_llm, or LLM down"| NR["field needs_review<br/>(the officer confirms or corrects)"]:::code
   NR --> S4
   S3 --> S4["4 · Financial Calculator<br/>CODE · run_calculations"]:::code
-  S4 --> S5a["5a · Rule checks<br/>CODE · check_rules"]:::code
+  S4 --> S5a["5a · Rule checks + consistency checks<br/>CODE · check_rules, consistency.check"]:::code
   S3 --> S5b["5b · Pattern review<br/>LLM · JSON schema · thinking on"]:::llm
   S5b --> S5c["5c · Evidence check<br/>CODE · check_finding"]:::code
   S5c -->|"cited document or field missing,<br/>or a number not in the data"| DROP["finding discarded and logged"]:::code
@@ -135,8 +141,11 @@ for its explanation; it can't skip a check, reorder steps, or change a result.
 | Incomplete application | A required document is missing, or a file is not PDF/PNG/JPG by its signature, over 10 MB, or an unreadable PDF | `workflow.start_application`, `documents.save_document` | `stopped_incomplete`, missing items listed; nothing scored |
 | LLM unavailable | `GET /api/tags` fails, or LLM steps are turned off | `llm.available`, `workflow.continue_application` | Steps 2, 5b and 7 skipped; `LLM_UNAVAILABLE` |
 | Connection retry | Timeout or connection error on an LLM call | `llm.chat` | 1 retry; then `LLMError` (recorded as an LLM error) |
-| Document Reader retry | Reply has a fixable problem: invalid JSON, missing field, wrong type, pay period not in the list, non-ISO date, page out of range | `document_reader.fixable_problems` | 1 retry quoting the problems |
-| Field needs review | Any step 3 check fails after the retry, or a required field is null | `document_reader.validate` | `needs_review` on the field; `EXTRACTION_NEEDS_REVIEW` at the gatekeeper |
+| Text layer or OCR | A PDF whose every page has at least 40 characters of text uses the text layer; anything else (a scan, a PNG or JPG) is OCR'd | `extraction._read_lines` | `method = text` or `ocr` |
+| Vision fallback | After the parser, a required field is null or fails a step 3 check, `EXTRACTION_MODE=hybrid`, and the LLM answers | `extraction.extract_document` | Qwen vision reads the document; only the failing fields take its values (`method = vision`) |
+| Vision retry | The vision reply has a fixable problem: invalid JSON, missing field, wrong type, pay period not in the list, non-ISO date, page out of range | `document_reader.fixable_problems` | 1 retry quoting the problems |
+| Field needs review | A field still fails step 3 after the fallback, or `EXTRACTION_MODE=no_llm`, or the LLM is down | `document_reader.validate` | `needs_review` on the field ("left for the officer"); `EXTRACTION_NEEDS_REVIEW` at the gatekeeper |
+| Consistency flag | Payroll deposits per month outside 55 to 125% of stated monthly income; payroll deposit count outside the range the pay frequency allows over the statement period; an employer named in the deposits differs from the pay stub's | `consistency.check` | `warning` flag, `source = consistency` |
 | Rule flags | The conditions in "Rules and thresholds" | `calculations.check_rules` | Warning or critical flags |
 | Finding discarded | A cited document or field doesn't exist, no evidence, or the description states a number not in the data | `pattern_review.check_finding` | Discarded and logged; kept findings are warning flags |
 | Invalid tool call | Unknown tool name, an argument other than `application_id`, or another application's id | `coordinator.run_tool` | Error returned to the model; counts toward the limit |
@@ -155,10 +164,10 @@ for its explanation; it can't skip a check, reorder steps, or change a result.
 | Step | Who | What happens |
 |---|---|---|
 | 1 Completeness check | Code | Required form fields, plus a pay stub and a bank statement that pass the type and size checks (PDF/PNG/JPG, ≤ 10 MB). Missing items stop the application as `stopped_incomplete`. |
-| 2 Document Reader | LLM | Page images (PDFs rendered with pypdfium2, cropped to the printed content) go to the vision model with a JSON schema per document type. It copies what is printed and never calculates. A reply with a problem the model can fix (invalid JSON, a missing field, a wrong type or format, a page out of range) gets **one retry** that quotes the problems; if the retry fails too, the fields are marked `needs_review`. |
+| 2 Document Reader | Code, LLM only as a fallback | **Text layer** (pdfplumber, horizontal dark characters only, so the diagonal watermark is skipped) or, for scans and photos, **OCR** (RapidOCR with its bundled models, nothing downloaded; a slight tilt is straightened by the boxes' median angle). A parser finds each field by its labels (several wordings per field, for example "Gross pay", "Gross earnings") and by position (the value right of or under its label; the issuer's name as the largest heading), never by fixed coordinates. Fields still missing or failing step 3 go to the **fallback**: with `EXTRACTION_MODE=hybrid`, the vision model (page images, JSON schema, thinking off, **one retry** on a fixable problem) for those fields only; with `no_llm`, the officer. Bank statement transaction lines are kept for the consistency checks. |
 | 3 Extraction validation | Code | Schema, types, plausible dates, page numbers, required fields. Computes annual income = gross pay × pay periods per year. Failures set `needs_review`. |
 | 4 Financial Calculator | Code | Loan-to-income, monthly payment (36 months if no term), payment-to-income. |
-| 5a Rule checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. |
+| 5a Rule and consistency checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. Consistency checks (`consistency.py`): deposits vs stated income, pay frequency vs deposit pattern, employer name across documents; `warning` flags with `source = consistency`. |
 | 5b Pattern review | LLM | Looks across the extracted fields and the form for inconsistencies. |
 | 5c Evidence check | Code | Keeps a finding only if every cited document and field exists and its description states no number absent from the data. Kept findings become `warning` flags; the LLM can't create critical flags. |
 | 6 Risk Scorer | ML | The EBM's default probability and per-term contributions. |
@@ -862,7 +871,8 @@ different deposits claim (deposits higher than one pay period would explain).
 from that script.
 
 - **What a sample is.** One fictional applicant with a one-page pay stub and a two-page bank
-  statement, as PDFs: 20 samples, 40 documents, in `samples/`. `samples/answer_key.json` holds,
+  statement, as PDFs: 20 samples, 40 documents, in `samples/` (committed; every page is marked
+  SAMPLE). `samples/answer_key.json` holds,
   per sample, the historical row id, the fictional name, whether a mismatch is planted and its
   factor, the 11 form values taken from the historical row, and for each document the correct
   value and page number of every field the Document Reader extracts (plus net pay and the
@@ -892,19 +902,31 @@ from that script.
   (factor drawn at random, kept in the answer key). The form and the bank statement stay at
   stated income, so the pay stub disagrees with both, which is the situation `INCOME_MISMATCH`
   and pattern review are meant to catch.
-- **Limitations.** Clean, generated PDFs: no scans, blur, rotation, handwriting or stamps; one
-  layout per document type; and every planted gap is 20% or more, far above the 15% limit, so no
-  sample tests a borderline case.
+- **New samples S21 to S25 (Phase 3)**, written after the originals with their own seed
+  (`--new-seed 2026`, from rows the originals didn't use), so S01 to S20 and their random values
+  never change; `python make_samples.py --only-new` writes only these. S21 to S23 use a
+  **different layout** (other labels and order: "Payment date", "Pay schedule: Every two weeks",
+  "Gross earnings" with this-period and year-to-date columns, a one-page statement with
+  "Beginning balance", "Deposits and credits", month-name dates and deposits naming the payer;
+  deposits are net pay and fit the pay frequency). S23's deposits name another employer (a
+  planted `EMPLOYER_NAME_INCONSISTENT`). S24's pay stub and S25's bank statement are
+  **photo-like images** (rotated 1.2° and −1.5°, noise, lower contrast, slight blur; JPEG and
+  PNG). Their answers are in `samples/answer_key_new.json`; `answer_key.json` is untouched.
+  `samples/originals.sha256` records the SHA-256 of every original file (S01 to S20 and
+  `answer_key.json`); a full regeneration reproduces all 41 byte for byte.
+- **Limitations.** Generated documents: the photo-like images are simulated, not real scans;
+  there are only two layouts per document type; and every planted income gap is 20% or more,
+  far above the 15% limit, so no sample tests a borderline case.
 
 ## Step contracts
 
 | Step | Input | Operation or responsibility | Output | Validation and failure behavior |
 |---|---|---|---|---|
 | 1 Completeness check | Form fields (`full_name`, `person_income`, `person_education`, `person_home_ownership`, `loan_amnt`, `loan_intent`, `loan_int_rate`, `credit_score`, `previous_loan_defaults_on_file`; optional `loan_percent_income`, `term_months`); pay stub and bank statement files | Create or update the `applicants` row, create the `applications` row, store each file | `applicants`, `applications` (`status = submitted`), `documents` (path, name, MIME type, size, SHA-256, pages), files in `uploads/<id>/`, audit `intake` (with the form) and `completeness_check` | Missing or rejected document: `status = stopped_incomplete`, missing items in the audit row. Missing form field: refused, nothing saved |
-| 2 Document Reader | `documents` rows and their files; page images cropped to content | Vision LLM copies the printed fields into a JSON schema per document type (thinking off) | Raw reply (not stored); audit `document_reader` row per LLM call (model, attempt, retry reason, tokens) | Fixable problem: 1 retry with the errors. Connection error: 1 retry, then the document counts as unread (LLM error) |
-| 3 Extraction validation | The reply; page count | Check schema, types, pay period, dates, pages; compute annual income = gross pay × periods per year | `extracted_fields` (value, page, confidence, `extraction_model`, `needs_review`), plus an `annual_income` row computed by code; audit `extraction_validation` | Any failed check or null required field: `needs_review = True`. On a re-run: annual income recomputed from the current fields as a new row |
+| 2 Document Reader | `documents` rows and their files | Text layer or OCR → label parser; vision LLM fallback for failing fields (`EXTRACTION_MODE`) | Parsed values; audit `document_reader` rows ("read by text layer" or "read by OCR" with the fields found and failing, "vision fallback", "left for the officer") and one row per LLM call | Vision: fixable problem 1 retry; connection error 1 retry, then the fields stay `needs_review` |
+| 3 Extraction validation | Parsed or vision values; page count | Check schema, types, pay period, dates, pages; compute annual income = gross pay × periods per year | `extracted_fields` (value, page, confidence, `method`, `extraction_model`, `needs_review`), an `annual_income` row computed by code, and the statement's `transactions` row; audit `extraction_validation` (with the method per field) | Any failed check or null required field: `needs_review = True`. On a re-run: annual income recomputed from the current fields as a new row |
 | 4 Financial Calculator | Stored form values | `run_calculations`: loan-to-income, monthly payment, payment-to-income | `calculations` (metric, value, inputs, formula, assumptions); audit `calculations` | Income ≤ 0 or missing: ratios `None`; no term: 36 months assumed and recorded |
-| 5a Rule checks | Form values, calculations, documented income (pay stub `annual_income`) | `check_rules` against `RULES` | `flags` (`source = rule`, severity, evidence with value and limit); audit `rule_check` | None needed: deterministic code |
+| 5a Rule and consistency checks | Form values, calculations, documented income (pay stub `annual_income`), extracted fields and statement transactions | `check_rules` against `RULES`; `consistency.check` | `flags` (`source = rule` or `consistency`, severity, evidence with value and limit); audit `rule_check` and `consistency_check` (what each check saw, or why it couldn't run) | None needed: deterministic code |
 | 5b Pattern review | Current extracted fields of every document, plus form values (no images) | LLM looks for inconsistencies (JSON schema, thinking on) | Findings (not stored directly); audit LLM row | Reply not valid JSON: no findings, logged. Connection failure: `pattern review failed`, LLM error |
 | 5c Evidence check | Findings; the same data | `check_finding`: cited document and field exist; no number absent from the data | `flags` (`source = pattern`, `severity = warning`, description and cited values); audit `evidence_check` (kept and discarded) | Invalid findings discarded and logged; the LLM cannot create critical flags |
 | 6 Risk Scorer | Form values (the 8 model features) | `RiskScorer.score` with the EBM in `models/` | `risk_scores` (model version, probability, contribution per term); audit `risk_scoring` | Missing feature: error; the scorer refuses a model whose features differ from `train_ebm.FEATURES` |
@@ -958,7 +980,7 @@ copy .env.example .env          # then fill in the values (never commit .env)
 python load_data.py                          # once: loads 45,000 rows into loans.db
 python train_ebm.py --check                  # confirm loan_status = 1 means default
 python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
-python make_samples.py                       # 20 fictional sample applicants with documents (samples/)
+python make_samples.py --only-new            # samples/ is committed; this rewrites only S21 onward
 python eval/run_cases.py                     # evaluation cases on a database copy (eval/results/)
 python eval/run_m3_cases.py                  # Milestone 3 cases (events, approvals, outbox, restarts)
 streamlit run app/Home.py                    # the dashboard
@@ -972,13 +994,15 @@ example `https://server:11434`), `LLM_API_KEY` to your key, and the model names
 (`/api/tags`, `/api/chat`) with `Authorization: Bearer <key>`. Without it, the dashboard still
 works: LLM steps are skipped and applications are marked `LLM_UNAVAILABLE`.
 
-`make_samples.py` writes 20 fictional pay stubs and bank statements (5 with a planted income
-mismatch) and an answer key to `samples/`; `eval/run_cases.py` needs them (see
+`make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
+income mismatch) and `answer_key.json`; `--only-new` writes S21 onward and
+`answer_key_new.json` without touching them. `eval/run_cases.py` needs them (see
 [`eval/README.md`](eval/README.md)). `INTERRUPTED_AFTER_MINUTES` (default 15) sets when a stalled
 run counts as interrupted.
 
-`loans.db`, `.env`, `models/`, `models_experiments/`, `uploads/`, `samples/` and any CSV are
-git-ignored; everyone who clones the project loads the data and trains the model themselves.
+`loans.db`, `receiver.db`, `.env`, `models/`, `models_experiments/`, `uploads/`, `inbox/`,
+Phoenix data and any CSV are git-ignored; everyone who clones the project loads the data and
+trains the model themselves. `samples/` (fictional documents marked SAMPLE) is committed.
 
 ## Limitations and responsible use
 

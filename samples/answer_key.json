@@ -1,0 +1,1122 @@
+[
+  {
+    "sample_id": "S01",
+    "historical_loan_id": 20695,
+    "full_name": "Alex Rivera (sample S01)",
+    "planted_mismatch": true,
+    "pay_stub_income_factor": 1.228,
+    "form": {
+      "person_income": 51584.0,
+      "person_emp_exp": 4,
+      "person_education": "High School",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 4200.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 6.76,
+      "loan_percent_income": 0.08,
+      "credit_score": 659,
+      "cb_person_cred_hist_length": 7.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S01_pay_stub.pdf",
+      "fields": {
+        "employer": "Silverline Transit Authority",
+        "pay_period": "weekly",
+        "gross_pay": 1218.18,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 923.99,
+      "annual_income": 63345.36
+    },
+    "bank_statement": {
+      "file": "S01_bank_statement.pdf",
+      "fields": {
+        "bank_name": "First Fictional Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 4028.53,
+        "closing_balance": 6594.19,
+        "total_deposits": 4298.67
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S02",
+    "historical_loan_id": 27330,
+    "full_name": "Jordan Novak (sample S02)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 160161.0,
+      "person_emp_exp": 9,
+      "person_education": "Bachelor",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 15000.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 16.77,
+      "loan_percent_income": 0.09,
+      "credit_score": 665,
+      "cb_person_cred_hist_length": 7.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S02_pay_stub.pdf",
+      "fields": {
+        "employer": "Lakeside Software Co.",
+        "pay_period": "monthly",
+        "gross_pay": 13346.75,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 10123.51,
+      "annual_income": 160161.0
+    },
+    "bank_statement": {
+      "file": "S02_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2792.44,
+        "closing_balance": 10495.58,
+        "total_deposits": 13346.75
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S03",
+    "historical_loan_id": 14140,
+    "full_name": "Taylor Mensah (sample S03)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 106683.0,
+      "person_emp_exp": 0,
+      "person_education": "Master",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 25000.0,
+      "loan_intent": "DEBTCONSOLIDATION",
+      "loan_int_rate": 18.09,
+      "loan_percent_income": 0.23,
+      "credit_score": 624,
+      "cb_person_cred_hist_length": 2.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S03_pay_stub.pdf",
+      "fields": {
+        "employer": "Lakeside Software Co.",
+        "pay_period": "biweekly",
+        "gross_pay": 4103.19,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 3112.27,
+      "annual_income": 106682.94
+    },
+    "bank_statement": {
+      "file": "S03_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Example Savings & Trust",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 1197.61,
+        "closing_balance": 6209.61,
+        "total_deposits": 8890.25
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S04",
+    "historical_loan_id": 23959,
+    "full_name": "Morgan Tanaka (sample S04)",
+    "planted_mismatch": true,
+    "pay_stub_income_factor": 1.307,
+    "form": {
+      "person_income": 36575.0,
+      "person_emp_exp": 1,
+      "person_education": "Associate",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 10000.0,
+      "loan_intent": "PERSONAL",
+      "loan_int_rate": 15.31,
+      "loan_percent_income": 0.27,
+      "credit_score": 657,
+      "cb_person_cred_hist_length": 7.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S04_pay_stub.pdf",
+      "fields": {
+        "employer": "Bluebird Logistics Inc.",
+        "pay_period": "monthly",
+        "gross_pay": 3983.63,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 3021.58,
+      "annual_income": 47803.56
+    },
+    "bank_statement": {
+      "file": "S04_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Example Savings & Trust",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 5719.27,
+        "closing_balance": 6886.32,
+        "total_deposits": 3047.92
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S05",
+    "historical_loan_id": 26349,
+    "full_name": "Casey Okafor (sample S05)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 126983.0,
+      "person_emp_exp": 6,
+      "person_education": "Associate",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 14000.0,
+      "loan_intent": "DEBTCONSOLIDATION",
+      "loan_int_rate": 11.49,
+      "loan_percent_income": 0.11,
+      "credit_score": 588,
+      "cb_person_cred_hist_length": 6.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S05_pay_stub.pdf",
+      "fields": {
+        "employer": "Bluebird Logistics Inc.",
+        "pay_period": "semimonthly",
+        "gross_pay": 5290.96,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 4013.19,
+      "annual_income": 126983.04
+    },
+    "bank_statement": {
+      "file": "S05_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Riverbend Credit Union",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 3669.09,
+        "closing_balance": 9998.51,
+        "total_deposits": 10581.92
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S06",
+    "historical_loan_id": 30766,
+    "full_name": "Riley Larsen (sample S06)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 78774.0,
+      "person_emp_exp": 12,
+      "person_education": "Master",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 9000.0,
+      "loan_intent": "EDUCATION",
+      "loan_int_rate": 10.59,
+      "loan_percent_income": 0.11,
+      "credit_score": 658,
+      "cb_person_cred_hist_length": 13.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S06_pay_stub.pdf",
+      "fields": {
+        "employer": "Golden Prairie Schools",
+        "pay_period": "weekly",
+        "gross_pay": 1514.88,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1149.03,
+      "annual_income": 78773.76
+    },
+    "bank_statement": {
+      "file": "S06_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Riverbend Credit Union",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 6670.49,
+        "closing_balance": 10195.63,
+        "total_deposits": 6564.5
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S07",
+    "historical_loan_id": 9367,
+    "full_name": "Jamie Kowalski (sample S07)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 67517.0,
+      "person_emp_exp": 0,
+      "person_education": "Bachelor",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 5000.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 14.27,
+      "loan_percent_income": 0.07,
+      "credit_score": 679,
+      "cb_person_cred_hist_length": 4.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S07_pay_stub.pdf",
+      "fields": {
+        "employer": "Northwind Fabrication LLC",
+        "pay_period": "semimonthly",
+        "gross_pay": 2813.21,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 2133.82,
+      "annual_income": 67517.04
+    },
+    "bank_statement": {
+      "file": "S07_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Riverbend Credit Union",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 7323.39,
+        "closing_balance": 10238.74,
+        "total_deposits": 5626.42
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S08",
+    "historical_loan_id": 38946,
+    "full_name": "Avery Chen (sample S08)",
+    "planted_mismatch": true,
+    "pay_stub_income_factor": 1.243,
+    "form": {
+      "person_income": 73166.0,
+      "person_emp_exp": 3,
+      "person_education": "Associate",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 5000.0,
+      "loan_intent": "VENTURE",
+      "loan_int_rate": 7.17,
+      "loan_percent_income": 0.07,
+      "credit_score": 629,
+      "cb_person_cred_hist_length": 2.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S08_pay_stub.pdf",
+      "fields": {
+        "employer": "Maple & Finch Retail",
+        "pay_period": "monthly",
+        "gross_pay": 7578.78,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 5748.51,
+      "annual_income": 90945.36
+    },
+    "bank_statement": {
+      "file": "S08_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2677.97,
+        "closing_balance": 5895.51,
+        "total_deposits": 6097.17
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S09",
+    "historical_loan_id": 19233,
+    "full_name": "Quinn Haddad (sample S09)",
+    "planted_mismatch": true,
+    "pay_stub_income_factor": 1.272,
+    "form": {
+      "person_income": 33798.0,
+      "person_emp_exp": 6,
+      "person_education": "Associate",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 13000.0,
+      "loan_intent": "DEBTCONSOLIDATION",
+      "loan_int_rate": 6.54,
+      "loan_percent_income": 0.38,
+      "credit_score": 567,
+      "cb_person_cred_hist_length": 9.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S09_pay_stub.pdf",
+      "fields": {
+        "employer": "Silverline Transit Authority",
+        "pay_period": "biweekly",
+        "gross_pay": 1653.5,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1254.17,
+      "annual_income": 42991.0
+    },
+    "bank_statement": {
+      "file": "S09_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 6899.73,
+        "closing_balance": 7689.22,
+        "total_deposits": 2816.5
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S10",
+    "historical_loan_id": 32388,
+    "full_name": "Drew Ibarra (sample S10)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 73504.0,
+      "person_emp_exp": 27,
+      "person_education": "High School",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 8500.0,
+      "loan_intent": "DEBTCONSOLIDATION",
+      "loan_int_rate": 5.79,
+      "loan_percent_income": 0.12,
+      "credit_score": 681,
+      "cb_person_cred_hist_length": 18.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S10_pay_stub.pdf",
+      "fields": {
+        "employer": "Maple & Finch Retail",
+        "pay_period": "monthly",
+        "gross_pay": 6125.33,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 4646.06,
+      "annual_income": 73503.96
+    },
+    "bank_statement": {
+      "file": "S10_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2562.16,
+        "closing_balance": 5745.91,
+        "total_deposits": 6125.33
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S11",
+    "historical_loan_id": 26958,
+    "full_name": "Alex Rivera (sample S11)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 145139.0,
+      "person_emp_exp": 8,
+      "person_education": "Master",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 4200.0,
+      "loan_intent": "EDUCATION",
+      "loan_int_rate": 12.69,
+      "loan_percent_income": 0.03,
+      "credit_score": 516,
+      "cb_person_cred_hist_length": 6.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S11_pay_stub.pdf",
+      "fields": {
+        "employer": "Harbor Point Foods",
+        "pay_period": "semimonthly",
+        "gross_pay": 6047.46,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 4586.99,
+      "annual_income": 145139.04
+    },
+    "bank_statement": {
+      "file": "S11_bank_statement.pdf",
+      "fields": {
+        "bank_name": "First Fictional Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 4138.98,
+        "closing_balance": 11432.57,
+        "total_deposits": 12094.92
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S12",
+    "historical_loan_id": 23188,
+    "full_name": "Jordan Novak (sample S12)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 18718.0,
+      "person_emp_exp": 6,
+      "person_education": "Bachelor",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 5000.0,
+      "loan_intent": "PERSONAL",
+      "loan_int_rate": 7.4,
+      "loan_percent_income": 0.27,
+      "credit_score": 708,
+      "cb_person_cred_hist_length": 9.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S12_pay_stub.pdf",
+      "fields": {
+        "employer": "Silverline Transit Authority",
+        "pay_period": "biweekly",
+        "gross_pay": 719.92,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 546.05,
+      "annual_income": 18717.92
+    },
+    "bank_statement": {
+      "file": "S12_bank_statement.pdf",
+      "fields": {
+        "bank_name": "First Fictional Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2966.63,
+        "closing_balance": 2686.81,
+        "total_deposits": 1559.83
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S13",
+    "historical_loan_id": 14878,
+    "full_name": "Taylor Mensah (sample S13)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 142396.0,
+      "person_emp_exp": 0,
+      "person_education": "Bachelor",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 12000.0,
+      "loan_intent": "PERSONAL",
+      "loan_int_rate": 13.11,
+      "loan_percent_income": 0.08,
+      "credit_score": 715,
+      "cb_person_cred_hist_length": 3.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S13_pay_stub.pdf",
+      "fields": {
+        "employer": "Golden Prairie Schools",
+        "pay_period": "weekly",
+        "gross_pay": 2738.38,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 2077.05,
+      "annual_income": 142395.76
+    },
+    "bank_statement": {
+      "file": "S13_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Example Savings & Trust",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 567.5,
+        "closing_balance": 7141.94,
+        "total_deposits": 11866.33
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S14",
+    "historical_loan_id": 182,
+    "full_name": "Morgan Tanaka (sample S14)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 80303.0,
+      "person_emp_exp": 0,
+      "person_education": "Master",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 25000.0,
+      "loan_intent": "EDUCATION",
+      "loan_int_rate": 13.06,
+      "loan_percent_income": 0.31,
+      "credit_score": 554,
+      "cb_person_cred_hist_length": 3.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S14_pay_stub.pdf",
+      "fields": {
+        "employer": "Golden Prairie Schools",
+        "pay_period": "biweekly",
+        "gross_pay": 3088.58,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 2342.69,
+      "annual_income": 80303.08
+    },
+    "bank_statement": {
+      "file": "S14_bank_statement.pdf",
+      "fields": {
+        "bank_name": "First Fictional Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 6694.41,
+        "closing_balance": 10096.01,
+        "total_deposits": 6691.92
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S15",
+    "historical_loan_id": 4098,
+    "full_name": "Casey Okafor (sample S15)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 49207.0,
+      "person_emp_exp": 0,
+      "person_education": "Bachelor",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 5000.0,
+      "loan_intent": "PERSONAL",
+      "loan_int_rate": 6.62,
+      "loan_percent_income": 0.1,
+      "credit_score": 537,
+      "cb_person_cred_hist_length": 2.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S15_pay_stub.pdf",
+      "fields": {
+        "employer": "Summit Ridge Builders",
+        "pay_period": "biweekly",
+        "gross_pay": 1892.58,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1435.52,
+      "annual_income": 49207.08
+    },
+    "bank_statement": {
+      "file": "S15_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 8388.66,
+        "closing_balance": 9963.56,
+        "total_deposits": 4100.58
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S16",
+    "historical_loan_id": 38329,
+    "full_name": "Riley Larsen (sample S16)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 72676.0,
+      "person_emp_exp": 7,
+      "person_education": "Doctorate",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 9600.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 8.59,
+      "loan_percent_income": 0.13,
+      "credit_score": 715,
+      "cb_person_cred_hist_length": 10.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S16_pay_stub.pdf",
+      "fields": {
+        "employer": "Silverline Transit Authority",
+        "pay_period": "monthly",
+        "gross_pay": 6056.33,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 4593.73,
+      "annual_income": 72675.96
+    },
+    "bank_statement": {
+      "file": "S16_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2531.99,
+        "closing_balance": 6021.07,
+        "total_deposits": 6056.33
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S17",
+    "historical_loan_id": 9455,
+    "full_name": "Jamie Kowalski (sample S17)",
+    "planted_mismatch": true,
+    "pay_stub_income_factor": 1.214,
+    "form": {
+      "person_income": 92187.0,
+      "person_emp_exp": 3,
+      "person_education": "Bachelor",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 8000.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 13.48,
+      "loan_percent_income": 0.09,
+      "credit_score": 532,
+      "cb_person_cred_hist_length": 4.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S17_pay_stub.pdf",
+      "fields": {
+        "employer": "Lakeside Software Co.",
+        "pay_period": "weekly",
+        "gross_pay": 2152.21,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1632.44,
+      "annual_income": 111914.92
+    },
+    "bank_statement": {
+      "file": "S17_bank_statement.pdf",
+      "fields": {
+        "bank_name": "First Fictional Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 7792.86,
+        "closing_balance": 12667.89,
+        "total_deposits": 7682.25
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S18",
+    "historical_loan_id": 25688,
+    "full_name": "Avery Chen (sample S18)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 109311.0,
+      "person_emp_exp": 5,
+      "person_education": "Bachelor",
+      "person_home_ownership": "MORTGAGE",
+      "loan_amnt": 20000.0,
+      "loan_intent": "HOMEIMPROVEMENT",
+      "loan_int_rate": 12.42,
+      "loan_percent_income": 0.18,
+      "credit_score": 684,
+      "cb_person_cred_hist_length": 10.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S18_pay_stub.pdf",
+      "fields": {
+        "employer": "Lakeside Software Co.",
+        "pay_period": "monthly",
+        "gross_pay": 9109.25,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 6909.37,
+      "annual_income": 109311.0
+    },
+    "bank_statement": {
+      "file": "S18_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 2037.53,
+        "closing_balance": 7701.57,
+        "total_deposits": 9109.25
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S19",
+    "historical_loan_id": 31970,
+    "full_name": "Quinn Haddad (sample S19)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 117832.0,
+      "person_emp_exp": 22,
+      "person_education": "Associate",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 24000.0,
+      "loan_intent": "PERSONAL",
+      "loan_int_rate": 10.99,
+      "loan_percent_income": 0.2,
+      "credit_score": 673,
+      "cb_person_cred_hist_length": 16.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S19_pay_stub.pdf",
+      "fields": {
+        "employer": "Northwind Fabrication LLC",
+        "pay_period": "weekly",
+        "gross_pay": 2266.0,
+        "pay_date": "2026-09-25"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1718.76,
+      "annual_income": 117832.0
+    },
+    "bank_statement": {
+      "file": "S19_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Placeholder National Bank",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 7285.1,
+        "closing_balance": 13812.76,
+        "total_deposits": 9819.33
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  },
+  {
+    "sample_id": "S20",
+    "historical_loan_id": 44122,
+    "full_name": "Drew Ibarra (sample S20)",
+    "planted_mismatch": false,
+    "pay_stub_income_factor": 1.0,
+    "form": {
+      "person_income": 51197.0,
+      "person_emp_exp": 8,
+      "person_education": "Bachelor",
+      "person_home_ownership": "RENT",
+      "loan_amnt": 15000.0,
+      "loan_intent": "VENTURE",
+      "loan_int_rate": 11.28,
+      "loan_percent_income": 0.29,
+      "credit_score": 661,
+      "cb_person_cred_hist_length": 9.0,
+      "previous_loan_defaults_on_file": "No"
+    },
+    "pay_stub": {
+      "file": "S20_pay_stub.pdf",
+      "fields": {
+        "employer": "Ironwood Engineering Group",
+        "pay_period": "semimonthly",
+        "gross_pay": 2133.21,
+        "pay_date": "2026-09-30"
+      },
+      "pages": {
+        "employer": 1,
+        "pay_period": 1,
+        "gross_pay": 1,
+        "pay_date": 1
+      },
+      "net_pay": 1618.04,
+      "annual_income": 51197.04
+    },
+    "bank_statement": {
+      "file": "S20_bank_statement.pdf",
+      "fields": {
+        "bank_name": "Riverbend Credit Union",
+        "statement_period_start": "2026-09-01",
+        "statement_period_end": "2026-09-30",
+        "opening_balance": 4210.92,
+        "closing_balance": 5547.57,
+        "total_deposits": 4266.42
+      },
+      "pages": {
+        "bank_name": 1,
+        "statement_period_start": 1,
+        "statement_period_end": 1,
+        "opening_balance": 1,
+        "closing_balance": 1,
+        "total_deposits": 2
+      }
+    }
+  }
+]

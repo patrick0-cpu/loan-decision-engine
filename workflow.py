@@ -1,10 +1,11 @@
 """The whole application workflow, steps 1 to 9, used by the dashboard and the evaluation.
 
     1  completeness check        code
-    2  Document Reader           LLM (vision, JSON schema, thinking off; 1 retry on invalid output)
+    2  Document Reader           code (text layer, then OCR); LLM vision only for fields they
+                                 can't read (EXTRACTION_MODE=hybrid), else the officer
     3  extraction validation     code (computes annual income)
     4  Financial Calculator      code
-    5a rule checks               code
+    5a rule checks               code, plus consistency checks across the documents (code)
     5b pattern review            LLM (JSON schema, thinking on)
     5c evidence check            code
     6  Risk Scorer               ML (EBM)
@@ -30,13 +31,15 @@ from typing import Any, Callable, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+import consistency
 import llm
 from calculations import FORMULAS, CalcResult, check_rules, run_calculations
 from coordinator import coordinate, documented_income, stored_form
 from db import (Applicant, Application, AuditLog, Calculation, ExtractedField, Flag,
                 Recommendation, RiskScore, log, utcnow)
-from document_reader import PERIODS_PER_YEAR, read_document
+from document_reader import PERIODS_PER_YEAR
 from documents import DOC_TYPES, DocumentError, save_document
+from extraction import extract_document
 from pattern_review import run_pattern_review
 from snapshot import build as build_snapshot
 from state_machine import can, transition
@@ -309,21 +312,23 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
                 s.commit()
                 finish("extraction_validation")
             report(STEPS[2], "done", "annual income recomputed from the current fields")
-        elif llm_problem(app) is None:
+        else:
+            # Text layer, then OCR, then (hybrid mode, LLM up) Qwen vision for missing fields only.
             report(STEPS[1], "running", "")
             read_now = 0
             for doc in sorted(app.documents, key=lambda d: d.id):
                 if doc.extracted_fields:
                     continue  # read in an earlier attempt of this run
                 begin("document_reader")
-                read_document(s, doc, model=model)
+                extract_document(s, doc, model=model, use_llm=llm_problem(app) is None)
                 s.commit()  # one document at a time, so a resume keeps finished ones
                 read_now += 1
             if read_now:
                 finish("document_reader")
-            report(STEPS[1], "done", f"{read_now} read now, {len(app.documents) - read_now} earlier")
-        else:
-            report(STEPS[1], "skipped", llm_problem(app))
+            methods = sorted({f.method for d in app.documents for f in d.latest_fields().values()
+                              if f.method and f.method != "code"})
+            report(STEPS[1], "done", f"{read_now} read now, {len(app.documents) - read_now} earlier"
+                   + (f" ({', '.join(methods)})" if methods else ""))
         s.refresh(app)
         income = documented_income(app)
         needs_review = _extraction_needs_review(app)
@@ -358,8 +363,19 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             log(s, "rule_check", "code", "checked rules", app_id, documented_income=income)
             s.commit()
             finish("rule_check")
+        # Consistency checks across the documents (code; source "consistency")
+        if not _ran(app, "consistency_check"):
+            begin("consistency_check")
+            found, notes = consistency.check(app, form.get("person_income"))
+            for f in found:
+                s.add(Flag(application_id=app_id, code=f["code"], source="consistency",
+                           severity=f["severity"], evidence=f["evidence"]))
+            log(s, "consistency_check", "code", "checked consistency", app_id, notes=notes,
+                flags=[f["code"] for f in found])
+            s.commit()
+            finish("consistency_check")
         report(STEPS[4], "done", ", ".join(f.code for f in app.current_flags
-                                           if f.source == "rule") or "no flags")
+                                           if f.source in ("rule", "consistency")) or "no flags")
 
         # 5b-5c. Pattern review and evidence check
         pattern_done = _ran(app, "evidence_check") or _ran(app, "pattern_review",

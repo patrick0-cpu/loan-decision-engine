@@ -1,7 +1,9 @@
-"""Document Reader (workflow step 2) and extraction validation (step 3).
+"""Qwen vision reading and extraction validation (step 3).
 
-Step 2: the LLM reads the page images, with thinking off and a JSON schema per document type, and
-copies out only what is printed. It never calculates.
+The extraction chain (extraction.py) tries the text layer and OCR first; this is its
+fallback for the fields they can't read. Vision: the LLM reads the page images, with thinking
+off and a JSON schema per document type, and copies out only what is printed. It never
+calculates.
 Step 3: plain code checks the reply: schema, types, plausible dates, page numbers, required
 fields. It then computes annual income from gross pay and pay period. Anything that fails sets
 needs_review on the field. The model's self-reported confidence is stored but never trusted on
@@ -198,13 +200,18 @@ def fixable_problems(ex: Extraction) -> list[str]:
     return found
 
 
-def read_document(session: Session, doc: Document, model: Optional[str] = None) -> Extraction:
-    """Run steps 2 and 3 for one document and save its extracted_fields rows (caller commits).
-    A reply with fixable problems gets one retry that quotes the problems back to the model."""
+def vision_read(session: Session, doc: Document, model: Optional[str] = None,
+                only: Optional[list[str]] = None) -> tuple[Extraction, dict]:
+    """Step 2 with Qwen vision: (validated extraction, raw reply). `only` names the fields the
+    caller still needs (the extraction chain's fallback); the schema stays the same. A reply with
+    fixable problems gets one retry that quotes the problems back to the model."""
     model = model or llm.active_model()
     images = page_images(doc)
     prompt = (PROMPTS[doc.doc_type] + RULES_TEXT
               + f"\nThe document has {len(images)} page image(s). Reply with JSON only.")
+    if only:
+        prompt += ("\nThe other fields were already read from the text; the ones needed now are: "
+                   + ", ".join(only) + ".")
     messages = [{"role": "user", "content": prompt}]
     try:
         retry_reason = None
@@ -215,7 +222,8 @@ def read_document(session: Session, doc: Document, model: Optional[str] = None) 
                              application_id=doc.application_id, attempt=attempt,
                              retry_reason=retry_reason)
             ex = validate(doc.doc_type, reply.content, len(images))
-            fixable = fixable_problems(ex)
+            fixable = [p for p in fixable_problems(ex)
+                       if not only or p.startswith("invalid JSON") or p.split(":")[0] in only]
             if not fixable or attempt == MAX_ATTEMPTS:
                 break
             retry_reason = "; ".join(fixable)
@@ -232,15 +240,21 @@ def read_document(session: Session, doc: Document, model: Optional[str] = None) 
             ex.problems[name] = ["the document could not be read: LLM error"]
         raw = {}
     ex.document_id = doc.id
+    return ex, raw
 
+
+def save_fields(session: Session, doc: Document, ex: Extraction, confidences: dict,
+                methods: dict, models: dict) -> None:
+    """Save one extracted_fields row per field (plus annual income for a pay stub), with the
+    method that produced each value, and the step 3 audit row. The caller commits."""
     for name in FIELDS[doc.doc_type]:
-        conf = (raw.get(name) or {}).get("confidence") if isinstance(raw.get(name), dict) else None
+        conf = confidences.get(name)
         conf = float(conf) if isinstance(conf, (int, float)) and 0 <= conf <= 1 else None
         session.add(ExtractedField(
             document_id=doc.id, field_name=name,
             field_value=None if ex.values.get(name) is None else str(ex.values[name]),
-            confidence=conf, source_page=ex.pages.get(name), extraction_model=model,
-            needs_review=bool(ex.problems.get(name))))
+            confidence=conf, source_page=ex.pages.get(name), extraction_model=models.get(name),
+            method=methods.get(name), needs_review=bool(ex.problems.get(name))))
     if doc.doc_type == "pay_stub":
         # Computed by code from two extracted fields, so it is reviewable like they are.
         inputs_bad = bool(ex.problems.get("gross_pay") or ex.problems.get("pay_period"))
@@ -248,9 +262,20 @@ def read_document(session: Session, doc: Document, model: Optional[str] = None) 
             document_id=doc.id, field_name="annual_income",
             field_value=None if ex.annual_income is None else str(ex.annual_income),
             confidence=None, source_page=ex.pages.get("gross_pay"), extraction_model="code",
-            needs_review=ex.annual_income is None or inputs_bad))
+            method="code", needs_review=ex.annual_income is None or inputs_bad))
     log(session, "extraction_validation", "code", f"validated {doc.doc_type} extraction",
         doc.application_id, document_id=doc.id, valid_json=ex.valid_json,
         problems={k: v for k, v in ex.problems.items() if v}, annual_income=ex.annual_income,
-        error=ex.error)
+        methods=methods, error=ex.error)
+
+
+def read_document(session: Session, doc: Document, model: Optional[str] = None) -> Extraction:
+    """Qwen vision for every field (the Milestone 2 reader; kept for the Part K comparison).
+    Saves its extracted_fields rows (caller commits)."""
+    model = model or llm.active_model()
+    ex, raw = vision_read(session, doc, model)
+    confidences = {name: (raw.get(name) or {}).get("confidence") if isinstance(raw.get(name), dict)
+                   else None for name in FIELDS[doc.doc_type]}
+    save_fields(session, doc, ex, confidences, {n: "vision" for n in FIELDS[doc.doc_type]},
+                {n: model for n in FIELDS[doc.doc_type]})
     return ex

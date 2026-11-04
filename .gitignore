@@ -7,7 +7,6 @@ models/
 *.db-shm
 *.csv
 uploads/
-samples/
 models_experiments/
 docs/archive/
 inbox/

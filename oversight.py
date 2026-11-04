@@ -28,6 +28,11 @@ REASON_TEXT = {
     "PREVIOUS_DEFAULT_ON_FILE": "A previous loan default is on file.",
     "RATIO_INCONSISTENT": "The information on the application was inconsistent.",
     "INCOME_MISMATCH": "The income on your documents does not match the income you stated.",
+    "DEPOSITS_INCOME_INCONSISTENT": "The deposits on your bank statement do not match the income "
+                                    "you stated.",
+    "PAY_FREQUENCY_INCONSISTENT": "The pay schedule on your pay stub does not match the deposits "
+                                  "on your bank statement.",
+    "EMPLOYER_NAME_INCONSISTENT": "The employer named on your documents is not the same.",
     "INSUFFICIENT_INCOME": "Your income is insufficient for the amount requested.",
     "HIGH_DEBT_BURDEN": "Your debt burden would be too high.",
     "WEAK_CREDIT_HISTORY": "Your credit history is limited or weak.",

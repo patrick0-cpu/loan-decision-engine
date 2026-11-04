@@ -31,6 +31,12 @@ FLAG_MEANINGS = {
                           "calculated one by more than the rounding tolerance",
     "INCOME_MISMATCH": "critical: income on the pay stub differs from stated income by more "
                        "than the limit",
+    "DEPOSITS_INCOME_INCONSISTENT": "warning (consistency check): payroll deposits per month "
+                                    "are outside the expected share of stated monthly income",
+    "PAY_FREQUENCY_INCONSISTENT": "warning (consistency check): the number of payroll deposits "
+                                  "doesn't fit the pay stub's pay frequency",
+    "EMPLOYER_NAME_INCONSISTENT": "warning (consistency check): an employer named in the "
+                                  "deposits differs from the pay stub's employer",
     "pattern flags": "warning: an inconsistency found by the LLM pattern review, kept only if "
                      "the document fields it cites exist",
 }

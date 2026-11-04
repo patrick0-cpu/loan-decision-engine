@@ -52,7 +52,14 @@ def term_label(term: str) -> str:
 
 @st.cache_resource
 def engine():
-    return get_engine()
+    e = get_engine()
+    import os
+    from sqlalchemy.orm import Session as _Session
+    from db import log as _log
+    with _Session(e) as s:  # a dashboard start is recorded, so run timelines show restarts
+        _log(s, "dashboard", "code", "dashboard started", None, pid=os.getpid())
+        s.commit()
+    return e
 
 
 @st.cache_data(show_spinner="Loading historical loans...")
@@ -312,6 +319,7 @@ def other_applications(app: Application) -> pd.DataFrame:
 
 def applicable_rule(flag) -> str:
     """The rule behind a flag, with its limit (D3)."""
+    import consistency
     from calculations import RULES
     texts = {
         "INCOME_MISSING": "Income must be greater than 0.",
@@ -324,6 +332,14 @@ def applicable_rule(flag) -> str:
                               f"{RULES['loan_percent_income_tolerance']}.",
         "INCOME_MISMATCH": "Documented income must be within "
                            f"{RULES['max_income_mismatch']:.0%} of stated income.",
+        "DEPOSITS_INCOME_INCONSISTENT": "Payroll deposits per month must be between "
+                                        f"{consistency.DEPOSITS_TO_STATED_RANGE[0]:.0%} and "
+                                        f"{consistency.DEPOSITS_TO_STATED_RANGE[1]:.0%} of stated "
+                                        "monthly income (deposits are net pay).",
+        "PAY_FREQUENCY_INCONSISTENT": "The number of payroll deposits must fit the pay stub's pay "
+                                      "frequency over the statement period.",
+        "EMPLOYER_NAME_INCONSISTENT": "An employer named in the deposits must match the pay "
+                                      "stub's employer.",
     }
     if flag.code in texts:
         return texts[flag.code]
