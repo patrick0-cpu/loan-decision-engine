@@ -730,6 +730,7 @@ loan_system/
 ├── state_machine.py    Application states, allowed transitions, transition()
 ├── events.py           Events: record (dedupe by event_id), claim, reclaim, finish
 ├── worker.py           The worker: inbox, timers, events, outbox (python worker.py [--once])
+├── run.py              Start, stop and check the dashboard, the worker and Phoenix
 ├── workflow.py         Steps 1 to 9 in order, resume, re-run
 ├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback
 ├── document_reader.py  Qwen vision reader and step 3 validation
@@ -757,7 +758,7 @@ loan_system/
 ├── app/                Home.py, shared.py, pages/1_ to 6_ (the dashboard)
 ├── samples/            Fictional sample documents marked SAMPLE (committed)
 ├── docs/               Timeline images, production.md
-├── models/, models_experiments/, uploads/, inbox/   (git-ignored)
+├── models/, models_experiments/, uploads/, inbox/, .run/   (git-ignored)
 └── requirements.txt, .env.example
 ```
 
@@ -1185,9 +1186,30 @@ python make_samples.py --only-new            # samples/ is committed; this rewri
 # Kev 4B, the decision model, runs locally (llama.cpp server on KEV_BASE_URL, default port 8000);
 # check it with: curl http://localhost:8000/health   ->  {"status":"ok"}
 
-streamlit run app/Home.py                    # terminal 1: the dashboard
-python worker.py                             # terminal 2: the worker (events, workflow, outbox)
+python run.py start                          # the dashboard and the worker, in the background
 ```
+
+**Starting and stopping everything: `run.py`.** One command starts, stops or checks the
+dashboard, the worker and Phoenix; the processes keep running in the background after it exits.
+
+```powershell
+python run.py start                  # dashboard (http://localhost:8501) and worker
+python run.py start --trace          # also Phoenix (http://localhost:6006), with tracing on
+python run.py start dashboard        # only the named components: dashboard, worker, phoenix
+python run.py status                 # what runs, where it answers, and whether Kev answers
+python run.py stop                   # stop everything run.py started (or: stop worker)
+python run.py restart                # stop, then start again
+```
+
+Process ids are kept in `.run/pids.json` and each component's output in `.run/logs/<name>.log`
+(both git-ignored). `run.py` won't start a second copy of something already running, and it
+reads `.env`; a variable set in the shell wins (for example `DASHBOARD_PORT`, default 8501, or a
+`DATABASE_URL` pointing at a copy). Kev 4B is not started by `run.py` (it is its own llama.cpp
+server); `status` shows whether it answers at `KEV_BASE_URL`. Run it with the project's
+environment (`.venv\Scripts\python run.py …` if the environment isn't activated).
+
+The two processes can also be started by hand, each in its own terminal:
+`streamlit run app/Home.py` and `python worker.py`.
 
 **The worker.** `python worker.py` runs a loop (every `WORKER_POLL_SECONDS`): it picks up JSON
 files dropped into `inbox/` (an `event_id`, the form, and the document file names next to it;
@@ -1200,9 +1222,10 @@ records events; they wait in the Operations page's "pending" count.
 Its effects are shown on the Operations page; faults for tests are set in code
 (`receiver.set_faults(fail_next=…, delay_seconds=…, lose_confirmation_next=…)`).
 
-**Phoenix (optional).** `python -m phoenix.server.main serve` (data in `PHOENIX_WORKING_DIR`,
-git-ignored if kept in `phoenix_data/`), then set `PHOENIX_ENABLED=true`; traces appear at
-http://localhost:6006 under the project `loan_system`. Leave it `false` to run without tracing.
+**Phoenix (optional).** `python run.py start --trace` starts it (data in `phoenix_data/`,
+git-ignored) and starts the dashboard and the worker with tracing on; traces appear at
+http://localhost:6006 under the project `loan_system`. By hand: `python -m phoenix.server.main
+serve`, then `PHOENIX_ENABLED=true` in `.env`. Leave it `false` to run without tracing.
 
 **Tests and evaluation** (each works on a copy of `loans.db` and a fresh `receiver.db`; the real
 files only get read):

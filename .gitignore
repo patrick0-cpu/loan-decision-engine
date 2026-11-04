@@ -12,3 +12,4 @@ docs/archive/
 inbox/
 phoenix_data/
 !eval/results/**/explanations_blind.csv
+.run/
