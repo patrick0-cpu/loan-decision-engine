@@ -22,6 +22,7 @@ risk score, and marked LLM_UNAVAILABLE for additional review.
 """
 import os
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Callable, Optional
@@ -37,6 +38,7 @@ from db import (Applicant, Application, AuditLog, Calculation, ExtractedField, F
 from document_reader import PERIODS_PER_YEAR, read_document
 from documents import DOC_TYPES, DocumentError, save_document
 from pattern_review import run_pattern_review
+from state_machine import can, transition
 from validation import gatekeeper, validate_recommendation
 
 REQUIRED_FIELDS = ["full_name", "person_income", "person_education", "person_home_ownership",
@@ -50,7 +52,22 @@ STEPS = ["Completeness check", "Document Reader", "Extraction validation", "Calc
 PROFILE = {"education": "person_education", "annual_income": "person_income",
            "employment_years": "person_emp_exp", "home_ownership": "person_home_ownership",
            "credit_score": "credit_score", "credit_history_years": "cb_person_cred_hist_length"}
-FINAL_STATUSES = ("approved", "denied", "pending_applicant", "stopped_incomplete")
+# A run in one of these states that stops making progress counts as interrupted.
+RUNNING_STATUSES = ("submitted", "processing")
+
+
+@contextmanager
+def _run(run_id: Optional[str] = None):
+    """Use the active run id, or start a new run (new, resume and re-run each get one)."""
+    from db import current_run_id, run_context
+    if current_run_id() is not None and run_id is None:
+        yield current_run_id()
+    else:
+        with run_context(run_id) as rid:
+            yield rid
+
+# finish() names some steps differently from begin(); map them for the timeline.
+STEP_ALIAS = {"risk_score": "risk_scoring", "coordinator_and_validation": "coordinator"}
 
 Progress = Callable[[str, str, str], None]  # (step, state: running/done/skipped/failed, detail)
 
@@ -117,8 +134,9 @@ def start_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]],
     missing = missing_items(form, files)
     if any(m in REQUIRED_FIELDS for m in missing):
         raise ValueError("Required form fields are missing: " + ", ".join(missing))
-    with Session(engine) as s:
+    with _run() as run_id, Session(engine) as s:
         app = _create(s, form, applicant_id)
+        app.current_run_id, app.status_changed_at = run_id, app.created_at
         docs, rejected = [], []
         for doc_type, item in files.items():
             if not item:
@@ -129,9 +147,10 @@ def start_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]],
                 rejected.append(f"document: {doc_type} ({exc})")
         missing += rejected
         if missing:
-            app.status, app.current_step = "stopped_incomplete", "completeness_check"
+            app.current_step = "completeness_check"
             log(s, "completeness_check", "code", "stopped: application incomplete", app.id,
-                missing=missing, status="stopped_incomplete")
+                missing=missing)
+            transition(s, app, "incomplete")
             s.commit()
             report(STEPS[0], "failed", "Missing: " + ", ".join(missing))
             return app.id, missing
@@ -140,6 +159,7 @@ def start_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]],
             documents=[{"doc_type": d.doc_type, "sha256": d.sha256, "pages": d.page_count}
                        for d in docs])
         app.current_step = "completeness_check"
+        transition(s, app, "start_processing")
         s.commit()
         report(STEPS[0], "done", f"{len(docs)} documents stored")
         return app.id, []
@@ -151,14 +171,15 @@ def run_application(form: dict[str, Any], files: dict[str, tuple[str, bytes]], *
                     progress: Optional[Progress] = None) -> WorkflowResult:
     """Run steps 1 to 9 for one application. files maps doc_type -> (filename, bytes)."""
     started = time.monotonic()
-    app_id, missing = start_application(form, files, engine=engine, applicant_id=applicant_id,
-                                        progress=progress)
-    step1 = round(time.monotonic() - started, 2)
-    if missing:
-        return WorkflowResult(app_id, "stopped_incomplete", stopped_incomplete=missing,
-                              timings={"completeness": step1}, steps_run=["completeness"])
-    result = continue_application(app_id, engine=engine, scorer=scorer, model=model,
-                                  use_llm=use_llm, progress=progress)
+    with _run():
+        app_id, missing = start_application(form, files, engine=engine,
+                                            applicant_id=applicant_id, progress=progress)
+        step1 = round(time.monotonic() - started, 2)
+        if missing:
+            return WorkflowResult(app_id, "stopped_incomplete", stopped_incomplete=missing,
+                                  timings={"completeness": step1}, steps_run=["completeness"])
+        result = continue_application(app_id, engine=engine, scorer=scorer, model=model,
+                                      use_llm=use_llm, progress=progress)
     result.timings = {"completeness": step1, **result.timings}
     result.steps_run.insert(0, "completeness")
     return result
@@ -227,13 +248,23 @@ def continue_application(app_id: int, *, engine, scorer, model: Optional[str] = 
                          use_llm: bool = True,
                          progress: Optional[Progress] = None) -> WorkflowResult:
     """Run every step of the current run whose result is missing (steps 2 to 9)."""
+    with _run():
+        return _continue(app_id, engine=engine, scorer=scorer, model=model, use_llm=use_llm,
+                         progress=progress)
+
+
+def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: bool,
+              progress: Optional[Progress]) -> WorkflowResult:
+    from db import current_run_id
     report = progress or (lambda *a: None)
+    step_started: dict[str, Any] = {}
     timings: dict[str, float] = {}
     ran: list[str] = []
     clock = time.monotonic()
 
     def begin(step):  # saved before the step runs, so an interruption shows where it stopped
         app.current_step = step
+        step_started[step] = utcnow()
         s.commit()
 
     def finish(step):
@@ -242,10 +273,18 @@ def continue_application(app_id: int, *, engine, scorer, model: Optional[str] = 
         timings[step] = round(now - clock, 2)
         ran.append(step)
         clock = now
+        # One row per finished step, so a run's timeline shows start, end and duration.
+        start = step_started.get(step) or step_started.get(STEP_ALIAS.get(step, ""))
+        log(s, "timeline", "code", "step finished", app_id, step_name=step,
+            started_at=start.isoformat() if start else None, ended_at=utcnow().isoformat(),
+            duration_seconds=timings[step])
+        s.commit()
 
     with Session(engine) as s:
         app = s.get(Application, app_id)
         rerun = app.run_start() is not None
+        app.current_run_id = current_run_id()
+        s.commit()
 
         # LLM availability is decided once per run and recorded, so a resumed run is consistent.
         if llm_problem(app) is None:
@@ -433,15 +472,15 @@ def continue_application(app_id: int, *, engine, scorer, model: Optional[str] = 
                                  review_reasons=reasons, explanation=explanation))
             log(s, "gatekeeper", "code", "marked for additional review" if reasons
                 else "not marked", app_id, recommendation=recommendation, review_reasons=reasons)
-            app.status, app.current_step = "in_review", "officer_review"
-            log(s, "status", "code", "status set to in_review", app_id, status="in_review")
+            app.current_step = "officer_review"
+            transition(s, app, "workflow_complete")
             if rerun:
                 _log_rerun_changes(s, app, recommendation)
             s.commit()
             finish("gatekeeper")
-        elif app.status == "submitted":  # everything was saved; only the hand-over was missing
-            app.status, app.current_step = "in_review", "officer_review"
-            log(s, "status", "code", "status set to in_review", app_id, status="in_review")
+        elif app.status == "processing":  # everything was saved; only the hand-over was missing
+            app.current_step = "officer_review"
+            transition(s, app, "workflow_complete")
             s.commit()
         rec = app.current_recommendation
         report(STEPS[9], "done", "marked: " + ", ".join(rec.review_reasons)
@@ -460,7 +499,7 @@ def interrupted_runs(session: Session, now=None) -> list[tuple[Application, Any]
     now = now or utcnow()
     out = []
     for app in session.scalars(select(Application).where(
-            Application.status.not_in(FINAL_STATUSES + ("in_review",)))).all():
+            Application.status.in_(RUNNING_STATUSES))).all():
         last = max((a.created_at for a in app.audit_logs), default=app.created_at)
         if now - last >= interrupted_after():
             out.append((app, last))
@@ -469,14 +508,15 @@ def interrupted_runs(session: Session, now=None) -> list[tuple[Application, Any]
 
 def resume(app_id: int, officer: str, *, engine, scorer, model: Optional[str] = None,
            use_llm: bool = True, progress: Optional[Progress] = None) -> WorkflowResult:
-    """Continue an interrupted run once, from the first step whose result is missing."""
-    with Session(engine) as s:
+    """Continue an interrupted run once, from the first step whose result is missing. The
+    resumed part is a new run (its own run_id) of the same evaluation."""
+    with _run(new_run()), Session(engine) as s:
         app = s.get(Application, app_id)
         log(s, "recovery", f"human:{officer}", "resume requested", app_id,
             current_step=app.current_step, status=app.status)
         s.commit()
-    return continue_application(app_id, engine=engine, scorer=scorer, model=model,
-                                use_llm=use_llm, progress=progress)
+        return continue_application(app_id, engine=engine, scorer=scorer, model=model,
+                                    use_llm=use_llm, progress=progress)
 
 
 def mark_stopped(app_id: int, officer: str, *, engine) -> None:
@@ -484,7 +524,8 @@ def mark_stopped(app_id: int, officer: str, *, engine) -> None:
         app = s.get(Application, app_id)
         log(s, "recovery", f"human:{officer}", "marked as stopped", app_id, reason="INTERRUPTED",
             status_from=app.status, current_step=app.current_step)
-        app.status, app.current_step = "stopped_incomplete", "interrupted"
+        app.current_step = "interrupted"
+        transition(s, app, "mark_stopped", f"human:{officer}", reason="INTERRUPTED")
         s.commit()
 
 
@@ -492,20 +533,26 @@ def rerun_checks(app_id: int, officer: str, *, engine, scorer, model: Optional[s
                  use_llm: bool = True, progress: Optional[Progress] = None) -> WorkflowResult:
     """Re-run steps 3 to 9 with the officer's corrected fields (no Document Reader). New results
     are added as new rows; the earlier rows stay for the record."""
-    with Session(engine) as s:
+    with _run(new_run()), Session(engine) as s:
         app = s.get(Application, app_id)
-        if app.status != "in_review":
-            raise ValueError(f"Application #{app_id} is {app.status}; only applications in review "
-                             "can be re-checked.")
+        if not can(app, "rerun_checks"):
+            raise ValueError(f"Application #{app_id} is {app.status}; only applications waiting "
+                             "for review can be re-checked.")
         rec = app.current_recommendation
         log(s, Application.RERUN_STEP, f"human:{officer}", Application.RERUN_STARTED, app_id,
             officer=officer, previous_flags=[f.code for f in app.current_flags],
             previous_recommendation=rec.recommendation if rec else None,
             previous_review_reasons=list(rec.review_reasons) if rec else [])
-        app.status, app.current_step = "submitted", "rerun"
+        app.current_step = "rerun"
+        transition(s, app, "rerun_checks", f"human:{officer}")
         s.commit()
-    return continue_application(app_id, engine=engine, scorer=scorer, model=model,
-                                use_llm=use_llm, progress=progress)
+        return continue_application(app_id, engine=engine, scorer=scorer, model=model,
+                                    use_llm=use_llm, progress=progress)
+
+
+def new_run() -> str:
+    from db import new_run_id
+    return new_run_id()
 
 
 def _log_rerun_changes(s: Session, app: Application, recommendation: str) -> None:

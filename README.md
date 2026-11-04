@@ -167,6 +167,110 @@ and the risk score, recommended `refer`, and marked `LLM_UNAVAILABLE`.
 | Resume | Human, then code | The officer (name required) resumes it once: the workflow continues from the first step whose result is missing. |
 | Mark as stopped | Human | The officer (name required) closes it as `stopped_incomplete` with reason `INTERRUPTED`. |
 
+## Application states
+
+Every status change goes through `state_machine.transition(app, event)`. An event that would
+cause a transition the table doesn't allow is rejected, logged in `audit_log` ("transition
+rejected"), and never applied. "Interrupted" is not a state: it is derived from a run stuck in
+`submitted` or `processing` with no audit activity for `INTERRUPTED_AFTER_MINUTES`.
+
+```mermaid
+stateDiagram-v2
+  direction TB
+  [*] --> submitted: new-application event
+  submitted --> stopped_incomplete: incomplete
+  submitted --> processing: start_processing
+  processing --> in_review: workflow_complete
+  processing --> escalated: workflow_escalated
+  processing --> failed: workflow_failed
+  processing --> stopped_incomplete: mark_stopped
+  in_review --> escalated: review_deadline, officer_disagrees
+  in_review --> approved: officer_approve
+  in_review --> awaiting_second_approval: officer_approve_needs_second
+  in_review --> denied: officer_deny
+  in_review --> pending_applicant: request_info
+  in_review --> processing: rerun_checks
+  escalated --> approved: senior_approve
+  escalated --> denied: senior_deny
+  escalated --> pending_applicant: request_info
+  escalated --> processing: rerun_checks
+  escalated --> expired: approval_expired
+  awaiting_second_approval --> approved: senior_approve
+  awaiting_second_approval --> denied: senior_deny
+  awaiting_second_approval --> escalated: review_deadline
+  awaiting_second_approval --> expired: approval_expired
+  approved --> actions_pending: actions_queued
+  approved --> expired: approval_expired
+  denied --> actions_pending: notice_approved
+  actions_pending --> completed: all_confirmed
+  actions_pending --> failed: action_failed
+  actions_pending --> in_review: action_cancelled
+  actions_pending --> expired: approval_expired
+  failed --> actions_pending: retry_action
+  failed --> processing: rerun_checks
+  expired --> approved: officer_approve, senior_approve
+  expired --> awaiting_second_approval: officer_approve_needs_second
+  expired --> escalated: officer_disagrees
+  expired --> denied: officer_deny, senior_deny
+  expired --> pending_applicant: request_info
+  completed --> [*]
+  pending_applicant --> [*]
+  stopped_incomplete --> [*]
+  classDef wait fill:#efe9f8,stroke:#6a4fa0,color:#4d327a
+  classDef bad fill:#f8e7ea,stroke:#a33a52,color:#7d2235
+  classDef up fill:#fdf0dc,stroke:#b07415,color:#5c3800
+  classDef good fill:#e3f3ef,stroke:#2b7a68,color:#1d5c4f
+  class in_review,awaiting_second_approval,pending_applicant wait
+  class failed,expired,stopped_incomplete bad
+  class escalated up
+  class completed good
+```
+
+Normal progress runs `submitted → processing → in_review → approved → actions_pending →
+completed`. Purple states wait for a person, orange is an escalation to a senior officer, and red
+states are failures or timeouts that need someone to act.
+
+| State | Event | Next state | Condition |
+|---|---|---|---|
+| `submitted` | `incomplete` | `stopped_incomplete` | a required document is missing or rejected |
+| `submitted` | `start_processing` | `processing` | the application is complete |
+| `processing` | `workflow_complete` | `in_review` | steps 1 to 9 finished |
+| `processing` | `workflow_escalated` | `escalated` | steps 1 to 9 finished and the decision modes disagree (shadow mode) |
+| `processing` | `workflow_failed` | `failed` | a step raised an error the workflow can't recover from |
+| `processing` | `mark_stopped` | `stopped_incomplete` | an interrupted run is closed by an officer |
+| `in_review` | `review_deadline` | `escalated` | waiting longer than REVIEW_DEADLINE_HOURS |
+| `in_review` | `officer_approve` | `approved` | loan at or below SECOND_APPROVAL_ABOVE and the decision agrees with the recommendation (or it was refer) |
+| `in_review` | `officer_approve_needs_second` | `awaiting_second_approval` | loan above SECOND_APPROVAL_ABOVE |
+| `in_review` | `officer_disagrees` | `escalated` | the officer's decision differs from the official recommendation |
+| `in_review` | `officer_deny` | `denied` | the officer denies (reason codes required) |
+| `in_review` | `request_info` | `pending_applicant` | the officer asks the applicant for more information |
+| `in_review` | `rerun_checks` | `processing` | an officer reruns steps 3 to 9 after a correction |
+| `escalated` | `senior_approve` | `approved` | a senior officer approves |
+| `escalated` | `senior_deny` | `denied` | a senior officer denies (reason codes required) |
+| `escalated` | `request_info` | `pending_applicant` | a senior officer asks for more information |
+| `escalated` | `rerun_checks` | `processing` | an officer reruns steps 3 to 9 after a correction |
+| `escalated` | `approval_expired` | `expired` | an approval wasn't executed before it expired |
+| `awaiting_second_approval` | `senior_approve` | `approved` | the senior officer approves too |
+| `awaiting_second_approval` | `senior_deny` | `denied` | the senior officer refuses |
+| `awaiting_second_approval` | `review_deadline` | `escalated` | no second approval within REVIEW_DEADLINE_HOURS |
+| `awaiting_second_approval` | `approval_expired` | `expired` | the first approval expired before the second |
+| `approved` | `actions_queued` | `actions_pending` | the approved actions are in the outbox |
+| `approved` | `approval_expired` | `expired` | an approval wasn't executed before it expired |
+| `denied` | `notice_approved` | `actions_pending` | the adverse action notice is approved |
+| `actions_pending` | `all_confirmed` | `completed` | every outbox action of the case is confirmed |
+| `actions_pending` | `action_failed` | `failed` | an action failed RECEIVER_MAX_ATTEMPTS times |
+| `actions_pending` | `action_cancelled` | `in_review` | an officer cancels a pending action |
+| `actions_pending` | `approval_expired` | `expired` | an approval wasn't executed before it expired |
+| `failed` | `retry_action` | `actions_pending` | an officer retries a failed action |
+| `failed` | `rerun_checks` | `processing` | an officer reruns the checks of a failed run |
+| `expired` | `officer_approve` | `approved` | as from in_review |
+| `expired` | `officer_approve_needs_second` | `awaiting_second_approval` | as from in_review |
+| `expired` | `officer_disagrees` | `escalated` | as from in_review |
+| `expired` | `officer_deny` | `denied` | as from in_review |
+| `expired` | `senior_approve` | `approved` | a senior officer approves again |
+| `expired` | `senior_deny` | `denied` | a senior officer denies |
+| `expired` | `request_info` | `pending_applicant` | as from in_review |
+
 ## Run state and recovery
 
 **What is carried between steps, and where.** Nothing is kept in memory between steps: each
@@ -366,8 +470,7 @@ loan_system/
 ├── models_experiments/ Experiment models (git-ignored)
 ├── uploads/            Applicant documents (git-ignored)
 ├── samples/            Generated sample documents (git-ignored)
-├── requirements.txt, .env.example
-└── BUILD_LOG.md        Every build step, test, decision and open item
+└── requirements.txt, .env.example
 ```
 
 **The 11 tables** (one SQLite file, `loans.db`)
@@ -691,9 +794,8 @@ Next implementation priorities, in order:
   specifications, step by step.
 - **The LLM inside the system:** `qwen3.5` models on the school server read documents, review
   patterns, write recommendations and answer chat questions, all bounded and checked by code.
-- **How outputs were verified:** every build step has a test whose result is recorded in
-  [`BUILD_LOG.md`](BUILD_LOG.md); `eval/run_cases.py` reruns the evaluation cases on a database
-  copy; the Document Reader was scored against an answer key; charts and diagrams were rendered
+- **How outputs were verified:** every build step has a test that was run and checked;
+  `eval/run_cases.py` reruns the evaluation cases on a database copy; the Document Reader was scored against an answer key; charts and diagrams were rendered
   and checked by eye; the team reviewed the results. *(Team: add your own manual checks.)*
 
 ## Decisions to revisit from Milestone 1
@@ -714,6 +816,5 @@ that the server enforces the reason-code enum.
 
 **Planned:** see Next steps.
 
-Every build step, test result, decision and open item is recorded in
-[`BUILD_LOG.md`](BUILD_LOG.md). The build followed three specification files, `CLAUDE.md`,
-`CLAUDE2.md` and `CLAUDE3.md`, which are kept out of the repository.
+The build followed three specification files, `CLAUDE.md`, `CLAUDE2.md` and `CLAUDE3.md`, which
+are kept out of the repository.

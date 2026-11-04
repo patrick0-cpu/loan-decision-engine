@@ -9,6 +9,6 @@ models/
 uploads/
 samples/
 models_experiments/
-CLAUDE.md
-CLAUDE2.md
-CLAUDE3.md
+docs/archive/
+inbox/
+phoenix_data/

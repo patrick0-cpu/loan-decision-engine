@@ -11,11 +11,14 @@ import base64
 import os
 import re
 import time
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import requests
 from dotenv import load_dotenv
+from urllib.parse import urlparse
+from urllib3.exceptions import InsecureRequestWarning
 from sqlalchemy.orm import Session
 
 from db import PROJECT_ROOT, get_engine, log
@@ -34,7 +37,7 @@ class LLMResponse:
     tool_calls: list[dict]
     model: str
     duration_seconds: float
-    prompt_tokens: Optional[int] = None
+    input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
     message: dict = field(default_factory=dict)  # the assistant message, to append to history
 
@@ -60,6 +63,23 @@ def active_model() -> str:
     return settings()["model_active"]
 
 
+_SESSIONS: dict[str, requests.Session] = {}
+
+
+def _school(cfg: dict) -> requests.Session:
+    """The HTTP session for the school server. Its certificate doesn't verify, so certificate
+    checking is turned off for this host only (every other client in the project verifies),
+    and the matching urllib3 warning is silenced only when it names this host."""
+    host = urlparse(cfg["base_url"]).hostname or ""
+    if host not in _SESSIONS:
+        session = requests.Session()
+        session.verify = False
+        warnings.filterwarnings("ignore", category=InsecureRequestWarning,
+                                message=rf".*'{re.escape(host)}'.*")
+        _SESSIONS[host] = session
+    return _SESSIONS[host]
+
+
 def _headers(cfg: dict) -> dict:
     return {"Authorization": f"Bearer {cfg['api_key']}"} if cfg["api_key"] else {}
 
@@ -75,15 +95,15 @@ def available(timeout: float = 5) -> bool:
     if not cfg["base_url"]:
         return False
     try:
-        return requests.get(f"{cfg['base_url']}/api/tags", headers=_headers(cfg),
-                            timeout=timeout).ok
+        return _school(cfg).get(f"{cfg['base_url']}/api/tags", headers=_headers(cfg),
+                                timeout=timeout).ok
     except requests.RequestException:
         return False
 
 
 def list_models() -> list[str]:
     cfg = settings()
-    r = requests.get(f"{cfg['base_url']}/api/tags", headers=_headers(cfg), timeout=30)
+    r = _school(cfg).get(f"{cfg['base_url']}/api/tags", headers=_headers(cfg), timeout=30)
     r.raise_for_status()
     return [m.get("name") for m in r.json().get("models", [])]
 
@@ -144,8 +164,8 @@ def chat(messages: list[dict], *, purpose: str, step: str = "llm",
     body: dict = {}
     for _connection_try in (1, 2):  # one retry on a timeout or connection error
         try:
-            r = requests.post(f"{cfg['base_url']}/api/chat", json=payload, headers=_headers(cfg),
-                              timeout=timeout or cfg["timeout"])
+            r = _school(cfg).post(f"{cfg['base_url']}/api/chat", json=payload,
+                                  headers=_headers(cfg), timeout=timeout or cfg["timeout"])
             if not r.ok:
                 error = f"server returned HTTP {r.status_code}: {_clean(r.text[:300], cfg)}"
                 break
@@ -171,10 +191,10 @@ def chat(messages: list[dict], *, purpose: str, step: str = "llm",
     tool_calls = message.get("tool_calls") or []
     details.update(tool_calls_returned=len(tool_calls),
                    tool_names=[c.get("function", {}).get("name") for c in tool_calls],
-                   prompt_tokens=body.get("prompt_eval_count"),
-                   output_tokens=body.get("eval_count"))
+                   input_tokens=body.get("prompt_eval_count"),  # Ollama prompt_eval_count
+                   output_tokens=body.get("eval_count"))  # Ollama eval_count
     _write_audit(session, application_id, step, purpose, details)
     return LLMResponse(content=message.get("content") or "", thinking=message.get("thinking") or "",
                        tool_calls=tool_calls, model=body.get("model", model),
-                       duration_seconds=duration, prompt_tokens=body.get("prompt_eval_count"),
+                       duration_seconds=duration, input_tokens=body.get("prompt_eval_count"),
                        output_tokens=body.get("eval_count"), message=message)
