@@ -675,3 +675,119 @@ display (`app/shared.py`) is in the H and J commit.
     worker. The radio inside the decision form was being re-run before the submit click, which
     reset it. The script now sets the radio and clicks submit in one run, as a person would. The
     receiver counts are now read through `receiver.effects()`.
+
+### M. Documentation — ✅ Done
+- Test: all README diagrams parse and render (Mermaid 10.9.1 in headless Chrome): the workflow
+  flowchart, the state diagram, the decision sequence diagram and the component diagram, plus
+  the deployment diagram in `docs/production.md`. The README contains no mention of the build
+  log.
+- Changes: `README.md`, `eval/README.md`.
+- README sections changed:
+  - Updated: intro, "Features", "Workflow" (new diagram with events, the worker, approvals,
+    the outbox and both decision modes; branch table; steps), "Run state and recovery",
+    "Architecture" (component diagram with the human checkpoint, event source, state and logs,
+    external services and the system boundary, implemented / simulated / planned legend;
+    file tree; tables), "Setup" (worker, receiver, Kev, Phoenix, the evaluation scripts, the
+    settings), "Limitations", "Next steps" (and the most important remaining limitation),
+    "AI-use disclosure", "Project status".
+  - New: "Decision modes, Kev and the assistant's tools", "Production design and cost", "What
+    changed since Milestone 2".
+  - "Design decision records": 4 updated (image cropping, `qwen3.5:35b`, numbers only from
+    code, fixed workflow) and 6 new (Kev as the only official mode, summary-only decision,
+    text and OCR first, outbox with idempotency keys, approvals bound to a content hash, Kev
+    ordering the queue within rule tiers), each with its evidence.
+- Decisions: the Milestone 2 evaluation results stay in the README as measured, labeled as
+  produced by the Milestone 2 workflow.
+- Problems: Mermaid sequence diagrams treat `;` as a statement separator; three messages were
+  reworded.
+
+### N. Final checks — ⚠️ Done with issues
+- Test:
+  - Regression, each on a fresh database copy: A1 and A2, B, C, D/E, D2, F2, G, H all PASS; all
+    7 pages render (`test_pages`).
+  - `eval/run_cases.py`: 6 of 6 pass (`eval/results/2026-11-04/cases.md`).
+  - Milestone 3 cases: 9 of 9 (Part F, Kev).
+  - The 41 original sample files still match `samples/originals.sha256`.
+  - `uploads/` is empty and `inbox/` doesn't exist. The real `receiver.db` doesn't exist (only
+    test copies were ever created).
+  - `git log --all -- .env` prints nothing. No `.db`, `.env`, dataset or inbox file is tracked.
+    The only tracked CSV is the generated `explanations_blind.csv`. `receiver.db`, `inbox/`,
+    `uploads/` and `phoenix_data/` are ignored; `samples/` is committed.
+- **Issue: the real `loans.db` has 3 test rows.** It now has 4 `audit_log` rows; it had 1.
+  Rows 2 to 4, "llm call: debug vision" (2026-11-04 09:08 to 09:09 UTC), came from two ad-hoc
+  checks I ran to diagnose the HTTP 413 photo bug (K1). I called `llm.chat` without a session,
+  and the client then records its audit row through the default engine, which is the real
+  database. They hold the model, purpose, token counts and duration only: no applicant data,
+  no images, no key. The same first call ran the planned in-place schema migration on the real
+  file, which saved a backup first (`loans.pre-migration-20261104T090859Z.db`, taken before
+  these rows). Removing the rows means deleting from a non-empty, append-only table of the
+  real database (stop condition 3), so they are left for the user to decide. All other tables
+  of the real database are empty apart from `historical_loans` (45,000 rows).
+- Changes: `eval/run_cases.py` (the fallback case is now "Kev and the LLM unavailable"; the
+  "run twice" check counts finished steps, not audit rows); `eval/README.md`.
+- README sections changed: none in this step.
+- Decisions: two scratch tests (`test_h`, `test_f2`) were updated for the final design. With
+  Kev as the only official mode, `DECISION_MODE=qwen` now yields an official Kev record, and
+  cases are scored by Kev as they enter the queue.
+- Problems: `test_de` relied on applications created by an earlier test in the same copy; it
+  now has its own setup. `run_cases.py` flagged "steps run twice" because new steps write
+  several audit rows each; it now checks "step finished" rows.
+
+## Phase 3 summary
+
+| Part | Step | Status | Note |
+|---|---|---|---|
+| A | A1 Run ID and token logging | ✅ Done | One run id on every row; tokens and images on every LLM row |
+| A | A2 State machine | ✅ Done | 40 transitions; disallowed ones rejected and logged |
+| B | Simulated receiver | ✅ Done | Idempotency, fault injection, lookup |
+| C | C1 to C3 Events and the worker | ✅ Done | Dedupe, claim, reclaim after a kill |
+| D | D1 to D4 Human oversight | ✅ Done | Roles, escalation, approvals bound to a content hash |
+| E | Outbox | ✅ Done | Lookup before retry, failure and retry |
+| F | F1 Milestone 3 cases | ✅ Done | 9 of 9 with Kev (8 of 8 earlier with Qwen); a test-isolation bug found and fixed |
+| F | F2 Operations page | ✅ Done | Monitor colors and markers, drill-down, interventions |
+| F | F3 Run timeline | ✅ Done | Lost confirmation and pending review exported to `docs/` |
+| G | G1 Extraction chain | ✅ Done | Text, OCR, vision fallback, officer |
+| G | G2 Consistency checks | ✅ Done | Three code checks, warning flags |
+| G | G3 Snapshot and case summary | ✅ Done | |
+| G | G4 Samples S21 to S25 | ✅ Done | Originals byte-identical (41 hashes) |
+| H | H1 Mode A | ✅ Done | Evaluation and shadow only |
+| H | H2 A-tools | ✅ Done | Evaluation only, tools read the snapshot |
+| H | H3 Mode B, Kev | ✅ Done | The only official mode |
+| H | H4 Shadow mode | ✅ Done | A disagreement escalates (no test sample disagreed) |
+| H | H5 Queue priority | ✅ Done | Waiting-time fairness shows "not recorded" (the form collects no gender or age) |
+| I | `query_data` | ✅ Done | 19 of 20 (18 of 20 in the first run) |
+| J | Phoenix tracing | ✅ Done | Off and on tested; never breaks the app |
+| K | K1 to K4 Comparisons and the speed test | ✅ Done | Kev 15 times faster; photo upload bug (HTTP 413) found and fixed |
+| L | Production design and cost | ✅ Done | $0.000215 per application, $0.81 a month at 3,750; page 4 preselection bug fixed |
+| M | Documentation | ✅ Done | |
+| N | Final checks | ⚠️ Done with issues | 3 test rows in the real `loans.db` (see N) |
+
+No required Milestone 3 test (Part F) is failing.
+
+## Waiting for the user
+
+1. **Speed test result:** Kev was faster (median 2.89 s vs 43.43 s per application), so by your
+   rule Kev is now the only official decision mode. No decision is needed, but please review
+   Part K's quality figures. Kev recommended `deny` on 4 cases the other modes referred (S01,
+   S02, S08, S11), and the modes agreed on 14 of 20.
+2. **3 test rows in the real `loans.db`** (`audit_log` rows 2 to 4, "llm call: debug vision").
+   Choose one: leave them (they are labeled and hold no applicant data); or restore the
+   pre-migration backup `loans.pre-migration-20261104T090859Z.db` (taken before the rows, but
+   from before the schema migration, which reruns on the next start); or delete the three rows,
+   which needs the append-only trigger lifted for that one statement.
+3. Rate the 60 explanations in `eval/results/2026-11-04/explanations_blind.csv` blind (the key is
+   in `explanations_key.json`).
+4. Inputs marked _to be provided by the team_ in `docs/production.md`:
+   - a real officer review time;
+   - the number of chat questions per month;
+   - the real notice and core banking systems and their fees, if any;
+   - the `qwen3.5:latest` model size, for pricing.
+5. Repository changes to confirm:
+   - `.gitignore`: `docs/` → `docs/archive/`, `samples/` un-ignored, an exception for
+     `explanations_blind.csv`.
+   - New `.gitattributes` (`samples/** -text`).
+   - `KEV_BASE_URL` in `.env` changed to `http://localhost:8000`.
+   - `CLAUDE.md` left untracked.
+6. Earlier points still open: the `PAY_FREQUENCY_INCONSISTENT` warnings on original samples
+   (their statements always show 2 deposits), and the legal wording of the adverse action notice
+   template.

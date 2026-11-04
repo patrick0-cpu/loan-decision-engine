@@ -72,9 +72,12 @@ def evidence(engine, app_id: int) -> dict:
         app = s.get(Application, app_id)
         rec = app.current_recommendation
         score = app.current_risk_score
-        steps = {}
+        steps, finished = {}, {}
         for a in app.audit_logs:
             steps[a.step] = steps.get(a.step, 0) + 1
+            if a.step == "timeline" and a.action == "step finished":  # one row per completed step
+                name = (a.details or {}).get("step_name")
+                finished[name] = finished.get(name, 0) + 1
         return {
             "application_id": app_id, "status": app.status, "current_step": app.current_step,
             "flags": [f"{f.code} ({f.severity})" for f in app.current_flags],
@@ -84,7 +87,7 @@ def evidence(engine, app_id: int) -> dict:
             "passed_validation": rec.passed_validation if rec else None,
             "review_reasons": list(rec.review_reasons) if rec else [],
             "officer_decision": [(r.decision, r.officer_name) for r in app.officer_reviews],
-            "audit_rows": len(app.audit_logs), "audit_steps": steps,
+            "audit_rows": len(app.audit_logs), "audit_steps": steps, "steps_finished": finished,
         }
 
 
@@ -330,9 +333,9 @@ def run_cases(model: str | None) -> list[dict]:
         return app_id, timings, {"stopped_at": before}
 
     def check6(ev, extra):
-        twice = {k: v for k, v in ev["audit_steps"].items()
-                 if v > 1 and k not in ("document_reader", "extraction_validation", "coordinator",
-                                        "assistant")}
+        # A step can write several audit rows (a Kev request and its result, two transitions);
+        # "run twice" means a step finished twice, from its "step finished" rows.
+        twice = {k: v for k, v in ev["steps_finished"].items() if v > 1}
         ok = ev["status"] == "in_review" and not twice
         return ok, (f"stopped at {extra['stopped_at']}, resumed to {ev['status']}; steps run twice: "
                     f"{twice or 'none'}"), (
