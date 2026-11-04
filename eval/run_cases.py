@@ -276,24 +276,32 @@ def run_cases(model: str | None) -> list[dict]:
     record("Missing bank statement", "Extra: failing case", other,
            "Stops at step 1 as stopped_incomplete", case4, check4, needs_llm=False)
 
-    # Extra: LLM turned off
+    # Extra: the decision model (Kev) is down; the LLM is turned off too
     def case5():
-        r = run_application(form_of(other, "Eval LLM off"), files_for(other), engine=engine,
-                            scorer=scorer, use_llm=False)
+        saved = os.environ.get("KEV_BASE_URL")
+        os.environ["KEV_BASE_URL"] = "http://localhost:8999"  # nothing listens there
+        try:
+            r = run_application(form_of(other, "Eval Kev down"), files_for(other), engine=engine,
+                                scorer=scorer, use_llm=False)
+        finally:
+            if saved is None:
+                os.environ.pop("KEV_BASE_URL", None)
+            else:
+                os.environ["KEV_BASE_URL"] = saved
         return r.application_id, r.timings, {}
 
     def check5(ev, extra):
-        ok = (ev["recommendation"] == "refer" and "LLM_UNAVAILABLE" in ev["review_reasons"]
+        ok = (ev["recommendation"] == "refer" and "KEV_UNAVAILABLE" in ev["review_reasons"]
               and ev["default_probability"] is not None and ev["audit_steps"].get("calculations")
               and ev["audit_steps"].get("rule_check"))
         return ok, (f"status {ev['status']}; recommendation {ev['recommendation']}; probability "
                     f"{ev['default_probability']}; marked: {', '.join(ev['review_reasons'])}"), (
-            "Draft: without the LLM the application is still calculated, rule-checked, scored and "
-            "handed to the officer, marked LLM_UNAVAILABLE. Documents are stored but not read, so "
-            "INCOME_MISMATCH cannot fire. Next: none.")
+            "Draft: without Kev (and with the LLM off) the application is still read by the text "
+            "layer, calculated, rule-checked, scored and handed to the officer as refer, marked "
+            "KEV_UNAVAILABLE; there is no Qwen backup. Next: none.")
 
-    record("LLM turned off", "Extra: fallback path", other,
-           "Saved with calculations, rules and score; refer; LLM_UNAVAILABLE", case5, check5,
+    record("Kev and the LLM unavailable", "Extra: fallback path", other,
+           "Saved with calculations, rules and score; refer; KEV_UNAVAILABLE", case5, check5,
            needs_llm=False)
 
     # Extra: interrupted then resumed

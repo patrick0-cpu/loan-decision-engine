@@ -1086,6 +1086,31 @@ from that script.
 | 9 Review Gatekeeper | The decision records, flags, `needs_review` markers, confidence | `gatekeeper`, `_recommendation_row`; then `queue_priority.score_case` | `recommendations` (official and shadow, `mode`, `snapshot_hash`); `status = in_review` or `escalated`; audit `gatekeeper`; priority `kev_judgments` | Every case goes to the officer; without a usable answer the recommendation is `refer`. Kev down for priority: logged, the queue orders by rules |
 | 10 Loan officer review | Everything above, the documents (hash-checked), the officer's name | Verify or correct fields; optionally Re-run checks; decide | `extracted_fields.verified_by_human`; `officer_reviews` (decision, reason codes, notes); `status = approved / denied / pending_applicant`; audit rows `human:<name>` | Name always required; deny needs a reason code; a decision is refused if the case is no longer in review |
 
+## Production design and cost
+
+Summary of [`docs/production.md`](docs/production.md) (deployment view, measured quantities,
+prices with sources, latency and reliability, operational records):
+
+- **Where it runs.** Today the dashboard, the worker, Kev, the databases and the files are all on
+  the team's computer; the LLM is the school server, outside the team's control. In production
+  the dashboard and the worker stay separate processes with one worker on SQLite. A database
+  server is **planned** only if several workers run at once, and real notice and core banking
+  APIs would replace the simulated receiver.
+- **Measured per application** (10 samples end to end): 2 Kev requests (4,504 + 617 input
+  tokens, 5.3 s), 0 vision calls, 38,912 bytes of database and 4,019 bytes of documents, 1 loan
+  booked and 1 notice sent; a chat question takes 2.3 LLM calls (4,475 input, 420 output tokens).
+- **Cost.** The school server and Kev cost the team nothing per call today. At OpenRouter's
+  published prices for the same models (looked up 2026-11-04), the official model operations
+  cost **$0.000215 per application, $0.81 a month at 3,750 applications** ($0.40 at half,
+  $1.61 at double). The shadow mode would add $0.000570 to $0.001906 per application.
+- **Strongest saving:** keep the shadow mode off or sampled; it costs 3 to 9 times the official
+  path and adds about 42 s, at the price of losing the second opinion on the 6 in 20 cases where
+  the modes disagreed. The scripted review time ($0.0408 at the BLS wage, a test measurement)
+  already outweighs all model costs by about 190 times.
+- **Targets:** processing under 2 minutes is **met** (median 20.7 s, slowest 56.3 s, with half
+  the cases also running the shadow call); the full case within 48 hours is **met in the test**
+  (median 81 s with a scripted officer); with real officers it depends on their review time.
+
 ## What changed since Milestone 2
 
 | Change | Reason |

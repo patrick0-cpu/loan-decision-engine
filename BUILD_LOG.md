@@ -631,3 +631,47 @@ display (`app/shared.py`) is in the H and J commit.
 - Test: see Part I. Run 1 18/20; run 2 (exact category values in the tool description) 19/20.
 - Changes, README, decisions: see Part I.
 - Problems: none beyond Part I.
+
+### L. Production design and cost — ✅ Done
+- Test: `python eval/cost_model.py --samples 10 --shadow 5`. 10 of 10 applications completed
+  through the inbox, the worker, a scripted page 4 approval (senior officer for escalated cases)
+  and the outbox.
+  - Per application: Kev decision 1 call, 4,504 input tokens, 2.94 s; Kev priority 1 call, 617
+    tokens, 2.40 s; 0 vision calls. Shadow Mode A: 6,400 input and 206 output tokens, 42.35 s.
+    Chat: 2.3 calls, 4,475 input and 420 output tokens per question.
+  - Storage: 38,912 bytes of database and 4,019 bytes of documents. Receiver: 1 loan and
+    1 notice each.
+  - Officer review (scripted, test measurement): median 3.98 s.
+  - Processing: median 20.7 s, slowest 56.3 s. Full case: median 80.6 s.
+  - Prices looked up 2026-11-04 (`eval/prices/prices_2026-11-04.json`):
+    - Qwen3.5-35B-A3B: 7 providers, $0.065 to $0.24 input and $0.75 to $1.80 output per
+      million tokens.
+    - Kev 4B: 2 providers, $0.042 input and $0 output.
+    - BLS loan officer median wage: $36.87/h (May 2025).
+  - Cost: official $0.000215 per application, $0.81 a month at 3,750 ($0.40 at 1,875, $1.61 at
+    7,500). The `docs/production.md` diagram parses.
+- Changes: new `eval/cost_model.py`, `eval/prices/prices_2026-11-04.json`, `docs/production.md`;
+  `app/pages/4_Officer_review_queue.py` (case preselection fix).
+- README sections changed: new "Production design and cost" (summary).
+- Decisions:
+  - Prices come from OpenRouter's public endpoint listings (`/api/v1/models/<id>/endpoints`),
+    because the model pages show only one price, not the lowest and highest provider. Only
+    model names were sent, never applicant data.
+  - `qwen3.5:latest` has no identifiable listing, so it is left as a placeholder.
+  - Only officer time is priced, as the inputs table says; compute, storage and external
+    actions are reported as quantities.
+  - The review time is labeled a test measurement, and the real figure is left for the team.
+  - The strongest saving (shadow mode off or sampled) was chosen from the measured costs, with
+    the 6 in 20 disagreements from Part K as its trade-off.
+- Problems:
+  - **Found a dashboard bug while measuring review time.** A case opened from the Operations
+    page (or any `open_case` preselection) was shown only for the first script run. Page 4 then
+    reruns to log "opened case", and on that rerun the selectbox's index went back to 0, so the
+    *first* case in the queue was shown instead. In the first full measurement, 24 decision
+    events were rejected by the state machine (decisions for cases in the wrong state), and only
+    2 of 10 cases completed. Fixed with a keyed selectbox that keeps the choice. All 5 cases on a
+    test copy now open as asked, and the rerun completed the cases (numbers above).
+  - The first cost run found no receiver table: the scripted approvals had never reached the
+    worker. The radio inside the decision form was being re-run before the submit click, which
+    reset it. The script now sets the radio and clicks submit in one run, as a person would. The
+    receiver counts are now read through `receiver.effects()`.

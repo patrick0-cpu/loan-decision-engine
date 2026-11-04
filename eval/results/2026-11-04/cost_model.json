@@ -1,0 +1,128 @@
+{
+ "date": "2026-11-04",
+ "applications": 10,
+ "completed": 10,
+ "model_operations_per_application": {
+  "kev decision (Mode B)": {
+   "calls": 1.0,
+   "input_tokens": 4503.7,
+   "output_tokens": 0.0,
+   "images": 0.0,
+   "retries": 0.0,
+   "seconds": 2.94
+  },
+  "qwen Mode A (shadow)": {
+   "calls": 1.0,
+   "input_tokens": 6399.6,
+   "output_tokens": 205.6,
+   "images": 0.0,
+   "retries": 0.0,
+   "seconds": 42.35
+  },
+  "kev queue priority": {
+   "calls": 1.0,
+   "input_tokens": 617.1,
+   "output_tokens": 0.0,
+   "images": 0.0,
+   "retries": 0.0,
+   "seconds": 2.4
+  }
+ },
+ "chat_per_question": {
+  "calls": 2.3,
+  "input_tokens": 4475.3,
+  "output_tokens": 420.3
+ },
+ "chat_questions": [
+  {
+   "question": "What is the default rate by loan purpose?",
+   "seconds": 4.87,
+   "tool_calls": 1
+  },
+  {
+   "question": "How many applications are in review?",
+   "seconds": 6.15,
+   "tool_calls": 1
+  },
+  {
+   "question": "Explain the risk score of application 1.",
+   "seconds": 3.34,
+   "tool_calls": 1
+  }
+ ],
+ "step_seconds_median": {
+  "document_reader": 0.14,
+  "calculations": 0.01,
+  "rule_check": 0.0,
+  "consistency_check": 0.0,
+  "risk_score": 0.01,
+  "snapshot": 0.01,
+  "decision": 19.2,
+  "gatekeeper": 0.01
+ },
+ "processing_seconds": {
+  "median": 20.676,
+  "slowest": 56.263425
+ },
+ "full_case_seconds": {
+  "median": 80.591,
+  "slowest": 304.668933
+ },
+ "officer_review_seconds_test": {
+  "median": 3.982,
+  "n": 10
+ },
+ "rows_per_application": {
+  "applications": 1.0,
+  "documents": 2.0,
+  "extracted_fields": 12.0,
+  "calculations": 3.0,
+  "flags": 1.5,
+  "risk_scores": 1.0,
+  "snapshots": 1.0,
+  "recommendations": 1.5,
+  "kev_judgments": 11.1,
+  "officer_reviews": 1.4,
+  "approvals": 2.0,
+  "outbox": 2.0,
+  "events": 4.4,
+  "audit_log": 47.5
+ },
+ "database_bytes_per_application": 38912,
+ "upload_bytes_per_application": 4019,
+ "external_actions_per_application": {
+  "book_loan": 1.0,
+  "send_notice": 1.0
+ },
+ "cost_per_application_usd": {
+  "official_low": 0.000215,
+  "official_high": 0.000215,
+  "shadow_mode_a_low": 0.00057,
+  "shadow_mode_a_high": 0.001906,
+  "chat_question_low": 0.000606,
+  "chat_question_high": 0.001831,
+  "officer_review_test": 0.0408
+ },
+ "monthly_usd": {
+  "team assumption (45,000 loans as one year)": {
+   "applications": 3750,
+   "low": 0.81,
+   "high": 0.81
+  },
+  "half": {
+   "applications": 1875,
+   "low": 0.4,
+   "high": 0.4
+  },
+  "double": {
+   "applications": 7500,
+   "low": 1.61,
+   "high": 1.61
+  }
+ },
+ "targets": {
+  "processing_under_2_min": true,
+  "full_case_within_48_h": true
+ },
+ "prices_file": "eval\\prices\\prices_2026-11-04.json"
+}

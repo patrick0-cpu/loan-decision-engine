@@ -108,10 +108,16 @@ with Session(engine()) as s:
 
     labels = {f"#{r['Application']}: {r['Applicant']} · {r['Action needed']}": r["Application"]
               for _, r in shown.iterrows()}
-    preselect = st.session_state.pop("open_case", None)
     keys = list(labels)
-    index = next((n for n, k in enumerate(keys) if labels[k] == preselect), 0)
-    selected_id = labels[st.selectbox("Case to review", keys, index=index)]
+    # A case opened from the Operations page (or a link) is preselected through the widget's own
+    # state, so it stays selected across the rerun below (a changing index would reset it).
+    preselect = st.session_state.pop("open_case", None)
+    match = next((k for k in keys if labels[k] == preselect), None)
+    if match is not None:
+        st.session_state["case-pick"] = match
+    if st.session_state.get("case-pick") not in keys:
+        st.session_state.pop("case-pick", None)
+    selected_id = labels[st.selectbox("Case to review", keys, key="case-pick")]
     if st.session_state.get(CONTEXT_KEY) != selected_id:
         st.session_state[CONTEXT_KEY] = selected_id  # the assistant answers about this one
         # When the case was opened, so review time can be measured (opened -> decision).
