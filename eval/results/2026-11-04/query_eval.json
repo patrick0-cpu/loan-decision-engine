@@ -1,0 +1,671 @@
+{
+ "date": "2026-11-04",
+ "model": "qwen3.5:35b",
+ "accuracy": "19/20",
+ "results": [
+  {
+   "id": "Q01",
+   "question": "How many loans are in the historical data?",
+   "ok": true,
+   "seconds": 4.4,
+   "reading": "number of rows in historical_loans",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [],
+    "filters": [],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 45000.0
+   },
+   "got": {
+    "(all)": 45000.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "There are **45,000** loans in the historical data. This dataset is used to train and validate the risk model for loan decisions. Let me know if you'd like more details about specific subsets of this data!",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q02",
+   "question": "What is the overall default rate in the historical loans?",
+   "ok": true,
+   "seconds": 4.5,
+   "reading": "default rate in historical_loans",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [],
+    "filters": [],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 0.2222
+   },
+   "got": {
+    "(all)": 0.2222
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The overall default rate in the historical loans is approximately **22.2%**. This figure represents the share of defaulted loans (loan_status = 1) out of all 45,000 records in the dataset.",
+   "error": null,
+   "unsupported_numbers": [
+    "1"
+   ]
+  },
+  {
+   "id": "Q03",
+   "question": "Show the default rate by loan purpose.",
+   "ok": true,
+   "seconds": 4.5,
+   "reading": "default rate in historical_loans by loan_intent",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [
+     "loan_intent"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "DEBTCONSOLIDATION": 0.3027,
+    "EDUCATION": 0.1696,
+    "HOMEIMPROVEMENT": 0.263,
+    "MEDICAL": 0.2782,
+    "PERSONAL": 0.2014,
+    "VENTURE": 0.1443
+   },
+   "got": {
+    "DEBTCONSOLIDATION": 0.3027,
+    "EDUCATION": 0.1696,
+    "HOMEIMPROVEMENT": 0.263,
+    "MEDICAL": 0.2782,
+    "PERSONAL": 0.2014,
+    "VENTURE": 0.1443
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Here are the default rates by loan purpose:\n\n*   **Venture**: 14.4% (based on 7,819 loans)\n*   **Education**: 17.0% (based on 9,153 loans)\n*   **Personal**: 20.1% (based on 7,552 loans)\n*   **Home Improvement**: 26.3% (based on 4,783 loans)\n*   **Medical**: 27.8% (based on 8,548 loans)\n*   **Debt Consolidation**: 30.3% (based on 7,145 loans)\n\nVenture and Education loans show the lowest default rat",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q04",
+   "question": "What is the default rate for each home ownership type?",
+   "ok": true,
+   "seconds": 4.6,
+   "reading": "default rate in historical_loans by home_ownership",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [
+     "home_ownership"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "MORTGAGE": 0.116,
+    "OTHER": 0.3333,
+    "OWN": 0.0752,
+    "RENT": 0.324
+   },
+   "got": {
+    "MORTGAGE": 0.116,
+    "OTHER": 0.3333,
+    "OWN": 0.0752,
+    "RENT": 0.324
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The default rates by home ownership type are:\n\n- **OWN**: 7.5% (based on 2,951 loans)  \n- **MORTGAGE**: 11.6% (based on 18,489 loans)  \n- **RENT**: 32.4% (based on 23,443 loans)  \n- **OTHER**: 33.3% (based on 117 loans)  \n\nBorrowers who own their homes have the lowest default rate, while those with \"OTHER\" or renting tend to have much higher rates in this dataset.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q05",
+   "question": "How many historical loans are there per education level?",
+   "ok": true,
+   "seconds": 3.9,
+   "reading": "number of rows in historical_loans by education",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "education"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "Associate": 12028.0,
+    "Bachelor": 13399.0,
+    "Doctorate": 621.0,
+    "High School": 11972.0,
+    "Master": 6980.0
+   },
+   "got": {
+    "Associate": 12028.0,
+    "Bachelor": 13399.0,
+    "Doctorate": 621.0,
+    "High School": 11972.0,
+    "Master": 6980.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Here are the counts of historical loans by education level:\n\n- **Bachelor**: 13,399\n- **Associate**: 12,028\n- **High School**: 11,972\n- **Master**: 6,980\n- **Doctorate**: 621",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q06",
+   "question": "What is the average loan amount for each loan purpose?",
+   "ok": true,
+   "seconds": 4.9,
+   "reading": "average loan_amnt in historical_loans by loan_intent",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "average",
+    "metric_column": "loan_amnt",
+    "group_by": [
+     "loan_intent"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "DEBTCONSOLIDATION": 9548.3337,
+    "EDUCATION": 9507.406,
+    "HOMEIMPROVEMENT": 10419.1873,
+    "MEDICAL": 9137.9592,
+    "PERSONAL": 9603.9184,
+    "VENTURE": 9658.8974
+   },
+   "got": {
+    "DEBTCONSOLIDATION": 9548.3337,
+    "EDUCATION": 9507.406,
+    "HOMEIMPROVEMENT": 10419.1873,
+    "MEDICAL": 9137.9592,
+    "PERSONAL": 9603.9184,
+    "VENTURE": 9658.8974
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The average loan amounts by purpose are:\n\n- **DEBTCONSOLIDATION**: $9,548 (based on 7,145 loans)  \n- **EDUCATION**: $9,507 (9,153 loans)  \n- **HOMEIMPROVEMENT**: $10,419 (4,783 loans) \u2014 highest average  \n- **MEDICAL**: $9,138 (8,548 loans) \u2014 lowest average  \n- **PERSONAL**: $9,604 (7,552 loans)  \n- **VENTURE**: $9,659 (7,819 loans)  \n\nThese figures come from the historical_loans dataset.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q07",
+   "question": "What is the average interest rate of the historical loans that defaulted?",
+   "ok": true,
+   "seconds": 4.5,
+   "reading": "average loan_int_rate in historical_loans, where loan_status eq 1",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "average",
+    "metric_column": "loan_int_rate",
+    "group_by": [],
+    "filters": [
+     {
+      "column": "loan_status",
+      "op": "eq",
+      "value": 1
+     }
+    ],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 12.8568
+   },
+   "got": {
+    "(all)": 12.8568
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The average interest rate of the historical loans that defaulted is approximately **12.86%**. This figure is based on an analysis of over 10,000 loan records where a default occurred (loan_status = 1).",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q08",
+   "question": "What is the default rate of borrowers with a previous default on file?",
+   "ok": true,
+   "seconds": 5.6,
+   "reading": "default rate in historical_loans, where previous_default_on_file eq Yes",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [],
+    "filters": [
+     {
+      "column": "previous_default_on_file",
+      "op": "eq",
+      "value": "Yes"
+     }
+    ],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 0.0
+   },
+   "got": {
+    "(all)": 0.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Based on the data from historical loans, **0%** of borrowers with a previous default on file have defaulted (based on 22,858 records).",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q09",
+   "question": "How many historical loans have a credit score below 500?",
+   "ok": true,
+   "seconds": 5.6,
+   "reading": "number of rows in historical_loans, where credit_score_band eq <500",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [],
+    "filters": [
+     {
+      "column": "credit_score_band",
+      "op": "eq",
+      "value": "<500"
+     }
+    ],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 506.0
+   },
+   "got": {
+    "(all)": 506.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "There are **506** historical loans with a credit score below 500.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q10",
+   "question": "Show the default rate by credit score band.",
+   "ok": true,
+   "seconds": 4.7,
+   "reading": "default rate in historical_loans by credit_score_band",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [
+     "credit_score_band"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "500-549": 0.2308,
+    "550-599": 0.224,
+    "600-649": 0.2262,
+    "650-699": 0.2184,
+    "700-749": 0.2116,
+    "750+": 0.2368,
+    "<500": 0.2115
+   },
+   "got": {
+    "500-549": 0.2308,
+    "550-599": 0.224,
+    "600-649": 0.2262,
+    "650-699": 0.2184,
+    "700-749": 0.2116,
+    "750+": 0.2368,
+    "<500": 0.2115
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The default rates by credit score band are:\n\n- **<500**: 21.15% (506 loans)\n- **500\u2013549**: 23.08% (2,634 loans)\n- **550\u2013599**: 22.40% (7,688 loans)\n- **600\u2013649**: 22.62% (15,311 loans)\n- **650\u2013699**: 21.84% (15,987 loans)\n- **700\u2013749**: 21.16% (2,836 loans)\n- **750+**: 23.68% (38 loans)\n\nThe bar chart shows these rates across the bands.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q11",
+   "question": "What is the largest loan amount in the historical data?",
+   "ok": true,
+   "seconds": 4.1,
+   "reading": "highest loan_amnt in historical_loans",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "max",
+    "metric_column": "loan_amnt",
+    "group_by": [],
+    "filters": [],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 35000.0
+   },
+   "got": {
+    "(all)": 35000.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The largest loan amount in the historical data is $35,000. This value was found across all 45,000 records in the dataset.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q12",
+   "question": "What share of historical loans falls in each home ownership type?",
+   "ok": true,
+   "seconds": 4.5,
+   "reading": "share of rows in historical_loans by home_ownership",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "share",
+    "metric_column": null,
+    "group_by": [
+     "home_ownership"
+    ],
+    "filters": [],
+    "chart": "pie"
+   },
+   "expected": {
+    "MORTGAGE": 0.4109,
+    "OTHER": 0.0026,
+    "OWN": 0.0656,
+    "RENT": 0.521
+   },
+   "got": {
+    "MORTGAGE": 0.4109,
+    "OTHER": 0.0026,
+    "OWN": 0.0656,
+    "RENT": 0.521
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Here is the share of historical loans by home ownership type:\n\n- **Rent**: 52.1% (23,443 loans)\n- **Mortgage**: 41.09% (18,489 loans)\n- **Own**: 6.56% (2,951 loans)\n- **Other**: 0.26% (117 loans)\n\nThe pie chart shows that the majority of historical loans are for borrowers who rent or have a mortgage.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q13",
+   "question": "How many historical borrowers are there by gender?",
+   "ok": true,
+   "seconds": 4.0,
+   "reading": "number of rows in historical_loans by gender",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "gender"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "female": 20159.0,
+    "male": 24841.0
+   },
+   "got": {
+    "female": 20159.0,
+    "male": 24841.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "There are **20,159** female borrowers and **24,841** male borrowers in the historical loans data. \n\nNote: Gender is used only for aggregate reporting here; it does not influence individual risk scores or decisions.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q14",
+   "question": "What is the default rate by age band?",
+   "ok": true,
+   "seconds": 6.5,
+   "reading": "default rate in historical_loans by age_band",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [
+     "age_band"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "25-34": 0.2154,
+    "35-49": 0.2097,
+    "50+": 0.2474,
+    "<25": 0.2356
+   },
+   "got": {
+    "25-34": 0.2154,
+    "35-49": 0.2097,
+    "50+": 0.2474,
+    "<25": 0.2356
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Here are the historical loan default rates by age band:\n\n| Age Band | Default Rate | Number of Loans |\n|----------|-------------|-----------------|\n| <25      | 23.56%      | 15,934          |\n| 25-34    | 21.54%      | 23,733          |\n| 35-49    | 20.97%      | 4,949           |\n| 50+      | 24.74%      | 384             |\n\nThe lowest default rate is for borrowers aged 35-49 (about 21%), while ",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q15",
+   "question": "How many applications are in the system, by status?",
+   "ok": true,
+   "seconds": 3.9,
+   "reading": "number of rows in applications by status",
+   "spec": {
+    "source": "applications",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "status"
+    ],
+    "filters": [],
+    "chart": "none"
+   },
+   "expected": {
+    "in_review": 4.0
+   },
+   "got": {
+    "in_review": 4.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "There are **4 applications** currently in the system, all of which have a status of **\"in_review\"**.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q16",
+   "question": "How many recommendations of each kind (approve, deny, refer) have been made?",
+   "ok": true,
+   "seconds": 5.4,
+   "reading": "number of rows in recommendations by recommendation",
+   "spec": {
+    "source": "recommendations",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "recommendation"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "deny": 4.0
+   },
+   "got": {
+    "deny": 4.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Based on the query results:\n\n- **Deny**: 4 recommendations\n- **Approve**: 0 recommendations  \n- **Refer**: 0 recommendations\n\nThe dataset currently shows only deny-type recommendations have been made, with a total of 4 instances recorded.",
+   "error": null,
+   "unsupported_numbers": [
+    "0",
+    "0"
+   ]
+  },
+  {
+   "id": "Q17",
+   "question": "How many flags of each code have been raised?",
+   "ok": true,
+   "seconds": 4.2,
+   "reading": "number of rows in flags by code",
+   "spec": {
+    "source": "flags",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "code"
+    ],
+    "filters": [],
+    "chart": "none"
+   },
+   "expected": {
+    "INCOME_MISMATCH": 2.0,
+    "LOAN_TO_INCOME_HIGH": 1.0,
+    "PAYMENT_TO_INCOME_HIGH": 2.0,
+    "PAY_FREQUENCY_INCONSISTENT": 3.0
+   },
+   "got": {
+    "INCOME_MISMATCH": 2.0,
+    "LOAN_TO_INCOME_HIGH": 1.0,
+    "PAYMENT_TO_INCOME_HIGH": 2.0,
+    "PAY_FREQUENCY_INCONSISTENT": 3.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "Here are the counts of flags by code:\n\n- INCOME_MISMATCH: 2\n- LOAN_TO_INCOME_HIGH: 1\n- PAYMENT_TO_INCOME_HIGH: 2\n- PAY_FREQUENCY_INCONSISTENT: 3\n\nLet me know if you'd like more details about any specific flag.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q18",
+   "question": "What is the average stored default probability across the risk scores?",
+   "ok": false,
+   "seconds": 17.1,
+   "reading": null,
+   "spec": null,
+   "expected": {
+    "(all)": 0.6639
+   },
+   "got": {},
+   "tool_calls": [
+    "query_data",
+    "query_data",
+    "query_data",
+    "query_data",
+    "query_data",
+    "query_data"
+   ],
+   "answer": "I'm having trouble retrieving this data through the tools right now due to technical errors. Let me provide you with general guidance instead.\n\nThe average stored default probability would typically show how risky your portfolio is overall, but I cannot calculate or display specific numbers from my current tool access limitations. \n\nFor detailed risk score statistics including averages and distrib",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q19",
+   "question": "How many audit log entries are there per actor?",
+   "ok": true,
+   "seconds": 4.2,
+   "reading": "number of rows in audit_log by actor",
+   "spec": {
+    "source": "audit_log",
+    "metric": "count",
+    "metric_column": null,
+    "group_by": [
+     "actor"
+    ],
+    "filters": [],
+    "chart": "bar"
+   },
+   "expected": {
+    "code": 96.0,
+    "kev": 12.0,
+    "model": 70.0
+   },
+   "got": {
+    "code": 96.0,
+    "kev": 12.0,
+    "model": 70.0
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "There are **96** audit log entries for the actor `code`, **70** for `model`, and **12** for `kev`.",
+   "error": null,
+   "unsupported_numbers": []
+  },
+  {
+   "id": "Q20",
+   "question": "What is the default rate of venture loans with an interest rate above 15%?",
+   "ok": true,
+   "seconds": 5.7,
+   "reading": "default rate in historical_loans, where loan_intent eq VENTURE and loan_int_rate gt 15",
+   "spec": {
+    "source": "historical_loans",
+    "metric": "default_rate",
+    "metric_column": null,
+    "group_by": [],
+    "filters": [
+     {
+      "column": "loan_intent",
+      "op": "eq",
+      "value": "VENTURE"
+     },
+     {
+      "column": "loan_int_rate",
+      "op": "gt",
+      "value": 15
+     }
+    ],
+    "chart": "none"
+   },
+   "expected": {
+    "(all)": 0.4187
+   },
+   "got": {
+    "(all)": 0.4187
+   },
+   "tool_calls": [
+    "query_data"
+   ],
+   "answer": "The default rate for venture loans with an interest rate above 15% is approximately **41.9%** (based on a sample of 695 historical loans). This indicates that nearly half of these higher-interest venture loans have defaulted in the past data set.",
+   "error": null,
+   "unsupported_numbers": []
+  }
+ ]
+}

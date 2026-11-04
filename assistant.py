@@ -14,9 +14,10 @@ import pandas as pd
 from sqlalchemy.orm import Session
 
 import llm
+import query
 from calculations import RULES
 from coordinator import tool_get_application, tool_score_risk
-from db import Application, load_historical, log
+from db import Application, log
 from validation import unsupported_numbers
 
 MAX_TOOL_CALLS = 6
@@ -40,67 +41,6 @@ FLAG_MEANINGS = {
     "pattern flags": "warning: an inconsistency found by the LLM pattern review, kept only if "
                      "the document fields it cites exist",
 }
-
-# portfolio_stats variables: a fixed list, each computed by code from historical_loans.
-VARIABLES = ["loan_intent", "home_ownership", "education", "credit_score_band", "income_band",
-             "loan_to_income_band", "employment_band", "age_band", "gender",
-             "previous_default_on_file"]
-
-
-def _variable(df: pd.DataFrame, name: str) -> pd.Series:
-    lti = df["loan_amnt"] / df["person_income"]
-    if name == "loan_intent":
-        return df["loan_intent"]
-    if name == "home_ownership":
-        return df["person_home_ownership"]
-    if name == "education":
-        return df["person_education"]
-    if name == "gender":
-        return df["person_gender"]
-    if name == "previous_default_on_file":
-        return df["previous_loan_defaults_on_file"]
-    if name == "credit_score_band":
-        return pd.cut(df["credit_score"], [0, 500, 550, 600, 650, 700, 750, 900], right=False,
-                      labels=["<500", "500-549", "550-599", "600-649", "650-699", "700-749",
-                              "750+"]).astype(str)
-    if name == "income_band":
-        bands = pd.qcut(df["person_income"], 5, duplicates="drop")
-        return bands.map(lambda iv: f"{iv.left:,.0f}-{iv.right:,.0f}").astype(str)
-    if name == "loan_to_income_band":
-        return pd.cut(lti, [0, .10, .20, .25, .30, np.inf], right=False,
-                      labels=["<0.10", "0.10-0.20", "0.20-0.25", "0.25-0.30", "0.30+"]).astype(str)
-    if name == "employment_band":
-        return pd.cut(df["person_emp_exp"], [0, 1, 3, 5, 10, 20, np.inf], right=False,
-                      labels=["<1", "1-2", "3-4", "5-9", "10-19", "20+"]).astype(str)
-    if name == "age_band":
-        return pd.cut(df["person_age"], [0, 25, 35, 50, np.inf], right=False,
-                      labels=["<25", "25-34", "35-49", "50+"]).astype(str)
-    raise KeyError(name)
-
-
-def portfolio_stats(engine, variable: str, by: Optional[str] = None,
-                    include_prior_defaulters: bool = False) -> dict:
-    if variable not in VARIABLES or (by is not None and by not in VARIABLES):
-        return {"error": f"variable and by must be one of: {', '.join(VARIABLES)}"}
-    df = load_historical(engine, clean=not include_prior_defaulters)
-    keys = [_variable(df, variable).rename(variable)]
-    if by:
-        keys.append(_variable(df, by).rename(by))
-    g = df.groupby(keys, observed=True)["loan_status"].agg(count="size", default_rate="mean")
-    rows = [{**dict(zip([variable] + ([by] if by else []), idx if isinstance(idx, tuple) else (idx,))),
-             "count": int(r["count"]), "default_rate": round(float(r["default_rate"]), 4),
-             **({"small_sample": True} if r["count"] < 100 else {})}
-            for idx, r in g.iterrows()]
-    out = {"rows": len(df), "overall_default_rate": round(float(df["loan_status"].mean()), 4),
-           "groups": rows,
-           "data": "historical_loans, " + ("all rows" if include_prior_defaulters else
-                                           "cleaned rows (no previous default on file)")}
-    if {"gender", "age_band"} & {variable, by}:
-        out["note"] = ("Gender and age are shown to understand the data and check fairness. The "
-                       "risk model does not use them, and they are never used to decide an "
-                       "application.")
-    return out
-
 
 def explain_feature(scorer, feature: str) -> dict:
     shapes = (scorer.metadata or {}).get("shape_functions") or {}
@@ -155,12 +95,12 @@ def tool_definitions(context_app_id: Optional[int]) -> list[dict]:
                                "reasons" + app_note, _app_param(ctx)),
         ("score_risk", "The stored risk score: probability, contributions, top drivers"
                        + app_note, _app_param(ctx)),
-        ("portfolio_stats", "Count and default rate in historical_loans for one variable, "
-                            "optionally split by a second one",
-         {"type": "object", "properties": {
-             "variable": {"type": "string", "enum": VARIABLES},
-             "by": {"type": "string", "enum": VARIABLES},
-             "include_prior_defaulters": {"type": "boolean"}}, "required": ["variable"]}),
+        ("query_data", "Counts, rates, averages and shares from the database, by filling a "
+                       "query spec (you never write SQL). Sources and columns: " + query.describe()
+                       + ". default_rate (historical_loans only) is the share with loan_status 1. "
+                       "The risk model was trained on historical_loans with "
+                       "previous_default_on_file eq No. chart: bar, line, pie or none.",
+         query.spec_schema()),
         ("explain_feature", "How the risk model sees one feature (its shape function)",
          {"type": "object", "properties": {"feature": {"type": "string"}},
           "required": ["feature"]}),
@@ -187,7 +127,8 @@ Rules:
 - You never change data; all tools are read-only.
 - Do not use gender or age to explain an individual application. If asked, say the model does not
   use them and point to the fairness section of the Model page.
-- Keep answers short: a few sentences or a small list.
+- Keep answers short: a few sentences or a small list. For data questions use query_data; its
+  table and chart are shown under your answer, so summarize them instead of repeating every row.
 - Model features you can explain: {", ".join(features)}."""
 
 
@@ -195,12 +136,25 @@ Rules:
 class Answer:
     text: str
     tool_calls: list[dict] = field(default_factory=list)
+    queries: list[dict] = field(default_factory=list)  # query_data results, shown as tables and charts
     unsupported_numbers: list[str] = field(default_factory=list)
     limit_reached: bool = False
 
 
 def ask(question: str, history: list[dict], *, engine, scorer,
         context_app_id: Optional[int] = None, model: Optional[str] = None) -> Answer:
+    """One chat question, inside an AGENT span when tracing is on."""
+    import tracing
+    with tracing.span("assistant", "AGENT", **{"input.value": question,
+                                                "application_id": context_app_id}) as sp:
+        a = _ask(question, history, engine=engine, scorer=scorer, context_app_id=context_app_id,
+                 model=model)
+        sp.set(**{"output.value": a.text, "tool_calls": [c["tool"] for c in a.tool_calls]})
+        return a
+
+
+def _ask(question: str, history: list[dict], *, engine, scorer,
+         context_app_id: Optional[int] = None, model: Optional[str] = None) -> Answer:
     """Answer one question. history holds earlier {role, content} turns of this browser session."""
     tools = tool_definitions(context_app_id)
     names = {t["function"]["name"] for t in tools}
@@ -208,6 +162,7 @@ def ask(question: str, history: list[dict], *, engine, scorer,
                 + history[-10:] + [{"role": "user", "content": question}])
     results: list[Any] = []
     calls: list[dict] = []
+    queries: list[dict] = []
     limit = False
     with Session(engine) as s:
         while True:
@@ -224,14 +179,19 @@ def ask(question: str, history: list[dict], *, engine, scorer,
                     messages.append({"role": "user", "content": "Tool-call limit reached; "
                                      "answer with what you have."})
                     break
-                name, args, result = run_tool(s, call, names, context_app_id, engine, scorer)
+                import tracing
+                with tracing.span(f"tool: {(call.get('function') or {}).get('name')}", "TOOL") as tsp:
+                    name, args, result = run_tool(s, call, names, context_app_id, engine, scorer)
+                    tsp.set(**{"tool.name": name, "ok": "error" not in result})
                 calls.append({"tool": name, "arguments": args, "ok": "error" not in result})
                 results.append(result)
+                if name == "query_data" and "error" not in result:
+                    queries.append(result)
                 messages.append({"role": "tool", "tool_name": name,
                                  "content": json.dumps(result, default=str)})
         s.commit()
     text = reply.content.strip() or "(no answer)"
-    return Answer(text=text, tool_calls=calls,
+    return Answer(text=text, tool_calls=calls, queries=queries,
                   unsupported_numbers=unsupported_numbers(text, results), limit_reached=limit)
 
 
@@ -259,9 +219,8 @@ def run_tool(session: Session, call: dict, names: set[str], context_app_id: Opti
         else:
             result = (tool_score_risk(session, app, scorer) if app.risk_scores
                       else {"error": "This application has no stored risk score."})
-    elif name == "portfolio_stats":
-        result = portfolio_stats(engine, args.get("variable"), args.get("by"),
-                                 bool(args.get("include_prior_defaulters")))
+    elif name == "query_data":
+        result = query.run(args)
     elif name == "explain_feature":
         result = explain_feature(scorer, args.get("feature"))
     else:
