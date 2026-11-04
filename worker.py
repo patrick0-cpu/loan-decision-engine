@@ -399,9 +399,18 @@ def cycle(engine, verbose: bool = False) -> dict:
     return report
 
 
+def started(engine, mode: str) -> None:
+    """A worker start is recorded, so a run's timeline shows restarts."""
+    import os
+    with Session(engine) as s:
+        log(s, "worker", "code", "worker started", None, mode=mode, pid=os.getpid())
+        s.commit()
+
+
 def run_once(engine=None, verbose: bool = False, max_cycles: int = 10) -> list[dict]:
     """Process everything pending (confirmations recorded during a cycle need another)."""
     engine = engine or get_engine()
+    started(engine, "once")
     reports = []
     for _ in range(max_cycles):
         r = cycle(engine, verbose)
@@ -411,16 +420,34 @@ def run_once(engine=None, verbose: bool = False, max_cycles: int = 10) -> list[d
     return reports
 
 
+def open_engine(attempts: int = 10):
+    """The engine, retried for a few seconds: right after a worker is killed, Windows can take
+    about a second to release its SQLite file handles ("disk I/O error")."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    for attempt in range(1, attempts + 1):
+        try:
+            engine = get_engine()
+            with engine.connect() as c:
+                c.execute(text("select count(*) from applications"))
+            return engine
+        except OperationalError:
+            if attempt == attempts:
+                raise
+            time.sleep(1)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--once", action="store_true", help="process what's pending and exit")
     args = p.parse_args()
-    engine = get_engine()
+    engine = open_engine()
     if args.once:
         run_once(engine, verbose=True)
         return
     poll = settings.number("WORKER_POLL_SECONDS")
+    started(engine, "loop")
     print(f"Worker running (every {poll:g}s). Ctrl+C to stop.", flush=True)
     while True:
         try:

@@ -60,6 +60,9 @@ Add these images under `docs/` (not included yet):
   approval bound to the exact content and an expiry; large loans need a senior officer too.
 - **Safe external actions:** an outbox with idempotency keys, lookup before retry, and escalation
   after repeated failures, against a simulated notice service and core banking system.
+- **Operations page:** a monitor of the work waiting for people (colors from fixed thresholds,
+  text markers, click-through to the matching cases), interventions (cancel, pause and resume
+  sending, retry), and a run timeline of every step, call, event, approval and action.
 - **Interrupted runs:** a run that stops partway (closed browser, crash, lost server) shows up
   on the review page with **Resume** (continue from the first missing step; finished steps are
   not redone) and **Mark as stopped**.
@@ -436,6 +439,66 @@ from the case, the action and the content hash. The worker sends due actions:
 
 When every action of a case is confirmed, the case moves to `completed`.
 
+## Operations page
+
+Page 6 (**Operations**) is where the work waiting for people is monitored and where an operator
+intervenes. Everything on it is read from the database; interventions are recorded as events
+for the worker (rule 16).
+
+**Monitor table** (top of the page, refreshes every 5 seconds). Rows are the kinds of work
+waiting for a person, plus a total: review recommendation, confirm extracted field, senior
+approval, approval expiring, failed external action. Columns: Open, Overdue, Due soon (due in
+less than `DUE_SOON_HOURS`), Oldest waiting (h), Median waiting (h), Done today, Failed, and
+Needs attention (Kev priority scores at or above `KEV_ATTENTION_THRESHOLD`; hidden until Kev
+scores exist). Every value is a count or a time computed by `monitor.py`.
+
+Cell colors show importance, not size, from fixed thresholds in code:
+
+| Column | Amber | Red |
+|---|---|---|
+| Overdue | | > 0 |
+| Due soon | > 0 | |
+| Oldest waiting (h) | at `WAITING_WARN_SHARE` (0.75) of the review deadline | at the review deadline |
+| Failed | | > 0 |
+| Needs attention | > 0 | |
+| Open, Median waiting, Done today | neutral | neutral |
+
+Every colored cell also carries a text marker ("!" or "overdue"), so color is never the only
+signal; numbers are right-aligned with tabular figures. Clicking a cell lists only the cases it
+counts (clicking a row name lists all of the row's cases), in the queue order, with the action
+needed, why, due in, waiting, recommendation and role; the list says "ordered by Kev" or
+"ordered by rules". Clicking a case opens it on page 4, whose queue uses the same order: there is
+one queue.
+
+**Interventions** (each needs a name, is recorded as an event and gets an audit row when the
+worker applies it): **Cancel** a pending outbox action before it is sent (the case returns to
+review); **Pause / Resume sending** (while paused no outbox action is sent; events are still
+recorded); **Retry** a failed action (same idempotency key, so no double effect). The page also
+shows queue age, cases past the deadline, escalations, pending and failed events, outbox actions
+by status, duplicates detected, the receiver's effects, and recent errors.
+
+**Run timeline.** Choose an application and one of its runs (or all runs, with the restarts
+between them): every step (start, end, duration, status), every LLM and Kev call (purpose,
+model, duration, input and output tokens, attempt, error), events (received, processed,
+duplicate or rejected), state transitions with the event that caused them, approvals (who, role,
+decision, content hash, expiry, used or expired), and outbox actions with their attempts and
+lookups, as a table and a horizontal chart (bars for durations, markers for events and
+decisions; failures red, escalations orange). It is read only from existing records:
+`step finished` audit rows (added in this phase) give step start and end.
+
+The timelines of two Milestone 3 test cases, exported by `eval/run_m3_cases.py`:
+
+- **Lost confirmation** ([full run](docs/timeline_lost_confirmation.png),
+  [review and execution](docs/timeline_lost_confirmation_actions.png)): the booking is sent,
+  the confirmation is lost (red marker), the worker is killed and restarted, looks the key up,
+  finds the booking and confirms it; the case completes with one loan.
+- **Pending review survives a restart** ([full run](docs/timeline_pending_review_restart.png),
+  [review and execution](docs/timeline_pending_review_restart_actions.png)): the case waits in
+  review, the worker and the dashboard are stopped and started again (restart markers), and the
+  approval made afterwards executes once.
+
+![Run timeline of the lost confirmation case, review and execution](docs/timeline_lost_confirmation_actions.png)
+
 ## How the LLM uses tools
 
 ```mermaid
@@ -730,6 +793,28 @@ for cases 1 and 2 (`eval/results/2026-10-11/`).
 with the LLM; extraction accuracy 10/10 on both sampled applications; planted mismatches caught
 1 of 1. On all 20 samples (below): 200/200 fields and 5 of 5 planted mismatches caught.
 
+### Milestone 3 test cases
+
+`eval/run_m3_cases.py` runs eight cases, each on its own copy of `loans.db` and a fresh
+`receiver.db`, with real worker processes (killed and restarted where the case says so) and, for
+the restart case, a real Streamlit server opened in a headless browser. Results:
+[`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md) (decision step:
+Qwen; the cases are run again with Kev in Part H).
+
+| Case | Demonstrates | Verified by | Actual | Result |
+|---|---|---|---|---|
+| Approved run | Review completes; the approved actions occur | Receiver: exactly 1 loan, 1 approval notice | Case `completed`; 1 loan, 1 approval notice | pass |
+| Rejection | Action withheld; correct state | 0 loans; 1 adverse notice after its approval; `completed` | After the denial `denied` and no effect; after the notice approval 1 adverse notice, 0 loans, `completed` | pass |
+| Timeout | Unreviewed case escalates; expired approval isn't executed | `escalated`, then `expired`; 0 effects | Deadline (5 s in the test) → `escalated`; approval while sending was paused expired (4 s) → `expired`; after sending resumed still 0 effects | pass |
+| Duplicate event | Same inbox event and same approval event twice | One application, one approval, exactly 1 loan | 1 application; the second approval event counted as a duplicate; 1 loan | pass |
+| Lost confirmation | Booking processed, confirmation lost; worker killed and restarted | Lookup by key; still exactly 1 loan; outbox `confirmed` | Killed while the booking was `unconfirmed`; after the restart 1 lookup, `confirmed` after 1 attempt; 1 loan | pass |
+| Interrupted and resumed | Worker killed mid-workflow | Resumes from saved state; no step twice | Killed during pattern review; restarted worker reclaimed the event; `in_review`; no step completed twice | pass |
+| Pending review survives a restart | Worker and dashboard stopped and restarted | Same proposed action and snapshot hash; approval after the restart executes; 1 loan | Still `in_review`, content and snapshot hashes unchanged; the approval executed; 1 loan | pass |
+| Second approval | Loan above the limit | Waits for the senior officer; booked only after both approvals | $30,000: `awaiting_second_approval` with 0 loans after the loan officer; `completed` with 1 loan after the senior officer | pass |
+
+Durations are shortened for the timeout case (`REVIEW_DEADLINE_SECONDS`,
+`APPROVAL_EXPIRY_SECONDS`); every duration setting has seconds and minutes overrides for tests.
+
 ### Document Reader accuracy
 
 On the 20 generated samples (40 documents, `qwen3.5:35b`): **100% field accuracy (200/200),
@@ -875,6 +960,7 @@ python train_ebm.py --check                  # confirm loan_status = 1 means def
 python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
 python make_samples.py                       # 20 fictional sample applicants with documents (samples/)
 python eval/run_cases.py                     # evaluation cases on a database copy (eval/results/)
+python eval/run_m3_cases.py                  # Milestone 3 cases (events, approvals, outbox, restarts)
 streamlit run app/Home.py                    # the dashboard
 python worker.py                             # the worker, in a second terminal
 ```

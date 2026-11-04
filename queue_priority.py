@@ -20,6 +20,8 @@ WAITING_STATES = ("in_review", "escalated", "awaiting_second_approval", "expired
                   "failed")
 TIERS = {1: "Act now", 2: "Escalated", 3: "Review"}
 SENIOR_STATES = ("escalated", "awaiting_second_approval", "failed")
+# Approved but not executed yet: in the queue only while an approval is about to expire.
+EXECUTING_STATES = ("approved", "actions_pending")
 
 
 @dataclass
@@ -46,6 +48,8 @@ def _waiting_since(app: Application) -> datetime:
 
 def action_needed(app: Application) -> tuple[str, str]:
     """(what a person must do, which role does it)."""
+    if app.status in EXECUTING_STATES:
+        return "Approval expires soon and hasn't executed: check sending (paused?)", "loan_officer"
     if app.status == "failed":
         if any(o.status == "failed" for o in app.outbox):
             return "Retry or resolve a failed external action", "senior_officer"
@@ -81,7 +85,8 @@ def build(session: Session, now: Optional[datetime] = None) -> tuple[list[QueueI
     now = now or utcnow()
     deadline = settings.duration("REVIEW_DEADLINE")
     due_soon = settings.duration("DUE_SOON")
-    apps = session.scalars(select(Application).where(Application.status.in_(WAITING_STATES))).all()
+    apps = session.scalars(select(Application).where(
+        Application.status.in_(WAITING_STATES + EXECUTING_STATES))).all()
     items = []
     for app in apps:
         if app.status == "denied" and any(o.content_hash for o in app.outbox
@@ -95,6 +100,8 @@ def build(session: Session, now: Optional[datetime] = None) -> tuple[list[QueueI
                     and a.expired_at is None and a.invalidated_at is None
                     and a.expires_at - now <= due_soon]
         failed_action = any(o.status == "failed" for o in app.outbox)
+        if app.status in EXECUTING_STATES and not expiring:
+            continue  # the worker is carrying it out; nothing for a person yet
         if failed_action:
             tier, why = 1, "a failed external action"
         elif expiring:

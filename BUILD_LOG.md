@@ -235,3 +235,69 @@ Setup before Part A:
 
 Note on commits: Parts C, D and E share files (the worker, page 4, `oversight.py` and
 `outbox.py`), so they were committed together.
+
+### F1. Milestone 3 test cases — ✅ Done
+- Test: `python eval/run_m3_cases.py` (each case on its own copy of `loans.db` and a fresh
+  `receiver.db`, real worker processes): **8 of 8 pass** (Approved run, Rejection, Timeout,
+  Duplicate event, Lost confirmation, Interrupted and resumed, Pending review survives a restart,
+  Second approval). Results in `eval/results/2026-11-04/m3_cases.md` and `.json`, with states,
+  events, approvals, outbox rows and receiver counts per case.
+- Changes: new `eval/run_m3_cases.py`; `worker.py` (`open_engine`: retries the first connection).
+- README sections changed: "Evaluation" (new "Milestone 3 test cases"), "Setup".
+- Decisions: decisions are recorded as events exactly as page 4 records them (with the content
+  hash shown), so the worker path is the one tested. The restart case starts a real Streamlit
+  server and opens it in headless Chrome, and only passes if the dashboard's "dashboard started"
+  row appears before and after the restart. The timeout case shortens the durations with the
+  `..._SECONDS` overrides and pauses sending, so the approval expires unexecuted.
+- Problems:
+  - The first full run had 5 of 8 passing. Two cases failed because their worker processes
+    started while `document_reader.py` was being edited for Part G (a syntax error for a few
+    minutes). Lesson: no edits to modules the worker imports while worker tests run.
+  - "Lost confirmation" failed with `sqlite3.OperationalError: disk I/O error`, reproducibly:
+    for about a second after Windows kills a process, opening its SQLite files fails. The test
+    now waits until both databases open again after a kill, and the worker retries its first
+    connection (`open_engine`, 10 tries, 1 s apart), so a restart right after a crash also
+    works.
+  - A worker from a case that raised before its kill kept running. Every process a case starts
+    is now stopped at the end of the case, even on failure.
+  - In the recorded full run, the restart case counted 21 "worker started" rows where 2 were
+    expected. Single reruns after the orphaned processes were stopped show the right counts (4
+    restart markers in the restart case, 3 in the lost confirmation case). The cause wasn't
+    fully established; the full run is repeated after Part H.
+
+### F2. Operations page — ✅ Done
+- Test (database copy): five applications with waiting times of 50, 45, 37, 1 and 2 hours, an
+  approval expiring in 2 hours and a failed action. Review recommendation: Overdue 1 (red),
+  Due soon 1 (amber). Oldest waiting is red at 50 h and amber at 37 h (0.75 × 48 = 36), neutral
+  at 35 h. Open and Done today stay neutral. The Overdue cell lists only the overdue case, the
+  Due soon cell only the due-soon case. The expiring approval, the overdue case and the failed
+  action are tier 1, above the rest ("ordered by rules"). The page renders (AppTest) with the
+  "overdue" and "!" markers, and Needs attention is hidden while no Kev score exists.
+- Changes: new `monitor.py`; `app/pages/6_Operations.py` rewritten (monitor fragment, drill-down,
+  interventions, timeline, receiver view); `queue_priority.py` (cases with an approval about to
+  expire are in the queue, tier 1).
+- README sections changed: new "Operations page"; "Features".
+- Decisions: "Done today" counts officer reviews, notice approvals, field confirmations, used
+  approvals and retries since midnight UTC. "Failed" on the failed-action row counts the open
+  failed actions. An approved case that is executing appears in the queue only while one of its
+  approvals is about to expire (then it needs a person: for example, sending is paused).
+- Problems: the queue first left out the case with the expiring approval (its status
+  `actions_pending` wasn't a waiting state); fixed as above.
+
+### F3. Run timeline — ✅ Done
+- Test: the timelines of "Lost confirmation" and "Pending review survives a restart" (database
+  copies from F1) show the full sequence. Lost confirmation: steps, LLM calls, the decision and
+  approvals, `sending`, `unconfirmed` (red), the worker restart, the lookup, `confirmed (lookup)`
+  and `actions_pending -> completed`. Pending review: the dashboard and worker restarts, then the
+  approval and its execution. Exported to `docs/timeline_lost_confirmation.png`,
+  `docs/timeline_pending_review_restart.png` and a zoomed `_actions.png` of each.
+- Changes: new `timeline.py`, `timeline_chart.py`; `workflow.py` (a `step finished` audit row
+  per step with start, end and duration); `worker.py` and `app/shared.py` ("worker started",
+  "dashboard started" rows).
+- README sections changed: "Operations page" (run timeline and the two exported images).
+- Decisions: no new table. Step start and end go in the existing audit log, and LLM and Kev
+  call start times are derived from the row time minus the recorded duration. "All runs"
+  shows every run of a case with the restarts between them, including starts up to 5 minutes
+  before the first run. The zoomed image starts at the restart just before the review.
+- Problems: the first export squeezed the review and execution phase into a few pixels at the
+  end of a long run; added the zoomed image.
