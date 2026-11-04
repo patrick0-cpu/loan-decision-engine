@@ -78,3 +78,23 @@ Setup before Part A:
   `in_review` (it is decided again).
 - Problems: the first migration draft ran `VACUUM INTO` inside SQLAlchemy's automatic
   transaction, which SQLite refuses; it now uses the raw connection.
+
+### Part B. Simulated external receiver — ✅ Done
+- Test (fresh `receiver.db` in a scratch folder): the same key `app1-book-v1` sent twice gave
+  one booking (the same reference `LN-77DBC2420D` both times, the second marked `duplicate`, 1
+  repeat counted). Two injected failures made the first two notice attempts raise
+  `ReceiverError` and the third succeed, so there was 1 notice. With a lost confirmation and a
+  0.5 s delay, `book_loan` raised `ReceiverTimeout` after 0.5 s, and `lookup` then found the
+  processed request (`LN-ECDFFE7370`), while an unknown key returned None. Final counts: 2 loans,
+  1 notice. The real `receiver.db` was not created. The Operations page renders the receiver view
+  (2 / 1 / 1).
+- Changes: new `receiver/` (`client.py`: `send_notice`, `book_loan`, `lookup`, `set_faults`,
+  `reset_faults`, `effects`; tables `processed_requests` and `faults`). New
+  `app/pages/6_Operations.py` (receiver view; the rest arrives in F2).
+- README sections changed: Architecture (file tree; a "Simulated receiver" paragraph).
+- Decisions: fault settings live in `receiver.db`, so a test process and the worker share them.
+  A lost confirmation commits the effect before raising the timeout, which is exactly the
+  "processed but unconfirmed" case. A repeated key increments a `repeats` counter so duplicates
+  can be counted without a second effect. The location comes from `RECEIVER_DATABASE_URL`
+  (default `sqlite:///receiver.db`), resolved against the project root like `loans.db`.
+- Problems: none.

@@ -462,6 +462,8 @@ loan_system/
 ├── validation.py       Number check, step 8 output validation, step 9 gatekeeper
 ├── workflow.py         Steps 1 to 9 in order, used by the dashboard and the evaluation
 ├── assistant.py        The chat assistant and its read-only tools
+├── state_machine.py    Application states and allowed transitions
+├── receiver/           Simulated external systems (notice service, core banking), own receiver.db
 ├── make_samples.py     Fictional test documents and an answer key (samples/)
 ├── eval/               run_cases.py (evaluation on a database copy), README, results/
 ├── load_data.py        Loads the Kaggle dataset into loans.db (provided)
@@ -472,6 +474,15 @@ loan_system/
 ├── samples/            Generated sample documents (git-ignored)
 └── requirements.txt, .env.example
 ```
+
+**Simulated receiver.** `receiver/` stands for two outside systems, a notice service and a core
+banking system, with its own SQLite file (`receiver.db`, git-ignored, `RECEIVER_DATABASE_URL`).
+Nothing else reads that file: the project calls `send_notice(key, payload)`,
+`book_loan(key, payload)` and `lookup(key)`, as it would call real services. Every request
+carries an idempotency key; a key already processed returns the original result with no second
+effect. Failures can be injected (`set_faults`): fail the next N requests, add a delay, or
+process a request but lose its confirmation. The Operations page shows what the receiver has
+done.
 
 **The 11 tables** (one SQLite file, `loans.db`)
 
