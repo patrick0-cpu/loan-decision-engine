@@ -733,6 +733,221 @@ display (`app/shared.py`) is in the H and J commit.
   now has its own setup. `run_cases.py` flagged "steps run twice" because new steps write
   several audit rows each; it now checks "step finished" rows.
 
+## Phase 3 additions
+
+From `PHASE3_ADDITIONS.md` (left untracked, like `CLAUDE.md`), 2026-11-04 to 2026-11-05 UTC.
+Before any change the real `loans.db` had 45,000 `historical_loans` rows, 0 rows in every
+application table, and **6** `audit_log` rows: row 1 (the earlier chat question), rows 2 to 4
+(the "debug vision" test rows from Part N), and rows 5 and 6, "worker started" and "dashboard
+started" at 2026-11-04 10:23 UTC (a start of the services against the real file after Part N).
+The additions file speaks of 3 earlier test rows; the baseline used for the final check is the 6
+rows found. The real `receiver.db` holds 1 `faults` row and no request.
+
+### 1. Shadow escalation — ✅ Done
+- Test (database copy, `SHADOW_MODE=true`, K2's snapshot of S01, hash `c38df31182a9` identical to
+  K2's; in K2 Kev said deny and Mode A refer): Kev `deny` (official) and Qwen `refer`
+  (unofficial, 212 s, 6,884 input and 298 output tokens), both records with the same snapshot
+  hash; the official record has `MODES_DISAGREE:kev=deny,qwen=refer`; transition
+  `processing -> escalated` on `workflow_escalated` with that reason.
+- Changes: none in the code. README "Decision modes" (the H4 note: a real disagreement now
+  tested), the Kev design decision record.
+- README sections changed: "Decision modes, Kev and the assistant's tools", "Design decision
+  records".
+- Decisions: S01 was chosen because it is one of K2's 6 Kev/Mode A disagreements and a planted
+  mismatch.
+- Problems: the first three tries failed with `LLM_ERROR`: the school server didn't answer the
+  thinking call within 120 s (twice), then 300 s (`LLM_TIMEOUT_SECONDS=300` for the test only, no
+  code change). A probe showed thinking at about 2.7 tokens a second (80 s for a one-line
+  answer). Each failed try left the case `in_review` with no disagreement counted, which is the
+  designed behavior (a failed shadow call never escalates). After the other items the server had
+  recovered (the same probe: 12 s), and the fourth try passed. Item 1 was marked blocked in the
+  meantime and every step that didn't need Qwen went ahead.
+
+### 2. Clean Qwen run of the Milestone 3 cases — ❌ Failed (stopped by the user: Qwen took too long)
+- Test: `workflow.OFFICIAL_MODES` temporarily accepted `qwen`; `eval/run_m3_cases.py` ran with
+  `DECISION_MODE=qwen` (and `LLM_TIMEOUT_SECONDS=300`) on the 8 original cases, `--out` a scratch
+  folder. After about an hour 5 cases had reached the decision step; the user then asked to stop
+  it. Of the 5 Qwen decision calls, 2 answered (174 s, 129 s; mean 151 s) and 3 got no answer
+  within 600 s (two tries of 300 s): **421 s per call on average**, against a 39 s median in K2
+  and 2.9 s for Kev. The run's processes were killed and its case copies deleted.
+- After the revert: `OFFICIAL_MODES = ("kev",)` again; `DECISION_MODE=qwen` gives `kev`;
+  `m3_cases.md`, `m3_cases.json` and the five `docs/` images match their SHA-256 from before
+  (also after the Kev regression run); the `workflow.py` diff holds only item 6's changes.
+  `m3_cases_qwen.md` was not touched and no note was added to it.
+- Changes kept: `eval/run_m3_cases.py`: the report header states the official decision mode that
+  actually ran, read from each case's official recommendation records (the header fix); with an
+  `--out` other than the default, the timeline images go to that folder instead of `docs/`, so a
+  scratch run can't overwrite them (needed for this item; the first Kev run with it crashed on a
+  path outside the repository, fixed). README "Milestone 3 test cases" and the Kev decision
+  record say the Qwen run was stopped because Qwen took too long, with the average time.
+- README sections changed: "Evaluation" (Milestone 3 test cases), "Design decision records".
+- Decisions: per the additions file, a failed run leaves the old file alone. The user stopped the
+  run before 3 attempts; it is marked ❌ with the reason.
+- Problems: the school server's thinking calls were slow all day (item 1).
+
+### 3. `docs/production.md` — ✅ Done
+- Test: every figure recomputed from `cost_model.json` and the prices file: officer cost per case
+  5, 10 and 20 minutes × $36.87 / 60 = $3.07, $6.15, $12.29; per month at 1,875, 3,750 and 7,500
+  ($5,760.94 to $92,175.00); sampled shadow 1 in 10 = $0.000215 + $0.000570 to $0.001906 / 10 =
+  $0.000272 to $0.000406 per application, $1.02 to $1.52 a month at 3,750. The deployment diagram
+  still renders (Mermaid 10.9.1, headless Chrome).
+- Changes: `docs/production.md` (officer review time 10 minutes, low 5, high 20, "estimated from
+  the review steps on page 4", with a cost table for all three at each volume; chat: no monthly
+  estimate, the per-question formula kept; notice service and core banking simulated by
+  `receiver/`, no real systems or fees in scope, the "planned real APIs" node removed from the
+  diagram; the `qwen3.5:latest` row removed; the cost-saving section rewritten around sampled
+  shadow mode with off, 1 in 10 and every case side by side).
+- README sections changed: "Production design and cost".
+- Decisions: `qwen3.5:latest` is called by no code path: it is only `LLM_MODEL`, used when
+  `LLM_MODEL_ACTIVE` isn't set, and an example in `run_cases.py --compare`; the document says so
+  in one sentence instead of the row. The review steps listed for the estimate are the ones page 4
+  shows (proposed action, evidence, flags with their rules, documents, notice text, decision).
+- Problems: none.
+
+### 4. Operations page: review time and chat cost — ✅ Done
+- Test (database copy, synthetic audit rows inserted with `sqlite3` because the rows need
+  application ids): reviews of 4, 10 and 16 minutes, one of 90 minutes (ignored) and a case
+  opened twice (30 minutes, then 6: the latest opening counts) give 4 reviews, median 8.0
+  minutes, officer cost $4.92 (8 × 36.87 / 60); two chat calls this month (1.5 M input, 0.1 M
+  output tokens) give $0.1725 to $0.5400, and a call from last month and the real row 1 (October)
+  are excluded. The Operations page renders with these values and no exception.
+- Changes: new `operating_cost.py` (`review_times`, `review_cost`, `chat_cost_this_month`, the
+  price file reader); `app/pages/6_Operations.py` (a "Review time and chat cost" section).
+- README sections changed: "Operations page", the file tree.
+- Decisions: one review per decision, from the latest "opened case" before it; reviews over 60
+  minutes ignored as asked. Chat cost uses each call's logged model; a model without a listing
+  (the October row's `qwen3.5:latest`) would be counted as unpriced and named, not guessed. The
+  old row's `prompt_tokens` key is read as input tokens.
+- Problems: the first test inserted rows through the ORM and failed on the foreign key to
+  `applications`; it now inserts with `sqlite3` and foreign keys off, on the copy only.
+
+### 5. Explanation evaluation — ✅ Done
+- Test: the three rater files have the same 60 ids, samples and explanation texts as
+  `explanations_blind.csv`, no blank score, and the blind file is unscored. One scratch script
+  joined them with `explanations_key.json` and K2's recommendations, ran once, and was deleted.
+- Results (`eval/results/2026-11-04/explanation_ratings.md`): panel means, clarity / accuracy /
+  usefulness: Kev 4.98 / 5.00 / 4.00; Mode A 4.12 / 5.00 / 3.95; A-tools 3.93 / 4.68 / 4.72
+  (accuracy 4.95 corrected). Kev usefulness by recommendation: approve 3.29 (7), deny 4.53 (12),
+  refer 2.67 (1). 9 of Kev's 20 explanations name no driver; the notes say so on 12 Kev rows.
+  Exact agreement per score and pair 22 to 59 of 60; no pair agrees on all three scores on more
+  than 18 rows, so no sign that two raters are the same model.
+- The 0.5 threshold: raters 2 and 3 were right that the statement is true (`validation.HIGH_RISK
+  = 0.5`, enforced on every mode, and in A-tools' prompt); rater 1 was right that the case summary
+  doesn't show it. **A correction made in this item:** a first draft of the report said A-tools
+  reads 0.5 from its `score_risk` tool. Item 8 showed that is wrong: the snapshot-based tools
+  return only the snapshot, which has no threshold (the `policy_thresholds` field belongs to the
+  Milestone 2 live-database tool). The report and README were corrected.
+- Changes: new `eval/results/2026-11-04/explanation_ratings.md`; `ratings/` committed;
+  `case_summaries/` not committed. The 8 statement cells of the threshold table were fixed by hand
+  after the single run (the script's sentence split cut at the decimal point).
+- README sections changed: "Evaluation" (new "Explanation ratings"), "Next steps", "AI-use
+  disclosure", "Design decision records".
+- Decisions: "lowest rows" ranks by the total of 9 scores (3 raters × 3 scores). The "same model"
+  check uses rows that agree on all three scores, since single scores with almost no variance
+  (accuracy) agree by default.
+- Problems: see the correction above.
+
+### 6. Sampled shadow mode — ✅ Done
+- Test (database copy, `SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`, S01 to S20 = ids 1 to 20,
+  Kev real, the shadow Qwen answer **stubbed** because the school server's thinking calls took
+  over 300 s at the time): only ids 10 and 20 ran the shadow (the stub was called for [10, 20]);
+  the other 18 have no shadow record; 10 (Kev approve, stub refer) got
+  `MODES_DISAGREE:kev=approve,qwen=refer` and `escalated`; 20 (Kev deny, stub deny) stayed
+  `in_review` with no disagreement. The Operations page renders "Shadowed cases 2" and "Agreement
+  with Kev 1/2 (50%)". Item 1 tests the same escalation with the real Qwen. Milestone 3 cases with
+  Kev and the new setting: 9 of 9 (item 11).
+- Changes: `settings.py` (`SHADOW_SAMPLE_EVERY` default 10; `shadow_runs(application_id)`:
+  `true` every case, `sample` ids divisible by N, otherwise never); `workflow.py` (uses it; the
+  docstrings); `app/pages/6_Operations.py` (the shadow view shows the setting, the shadowed count
+  and the agreement rate); `.env` and `.env.example` (`SHADOW_MODE=sample`,
+  `SHADOW_SAMPLE_EVERY=10`).
+- README sections changed: "Workflow" (diagram label, legend, branch table), "Decision modes",
+  "Operations page", "Setup" (settings), "What changed since Milestone 2".
+- Decisions: "every Nth by id" means ids divisible by N, so the first sampled case is id 10. Eval
+  scripts that set `SHADOW_MODE` themselves keep doing so; `run_m3_cases.py` and `run_cases.py`
+  now read `sample` from `.env`, which never triggers in their few-case copies.
+- Problems: none.
+
+### 7. Fairness of waiting — ✅ Done
+- Test (database copy only): 600 generated waiting cases, applicants with gender and age from 600
+  random `historical_loans` rows (no previous default, seed 7), waiting times uniform over 0 to 96
+  hours (twice the review deadline), a quarter already decided. `monitor.waiting_by_group`:
+  female 283 (median 41.67 h) and male 317 (41.86 h); age bands under 25: 215 (42.80 h), 25 to
+  34: 312 (40.86 h) shown; 35 to 49 (67) and 50+ (6) dropped. Page 2 renders (AppTest, no
+  exception). Screenshot from a Streamlit server on the copy, `docs/fairness_of_waiting_test.png`
+  (medians a few hundredths higher than above because the screenshot ran a minute later, and
+  waiting cases wait "until now").
+- Changes: `app/pages/2_Model.py` (bug fix: a dropped group showed "nan"; pandas turns the `None`
+  median into NaN, and the format only tested `None`; now `pd.notna`);
+  `docs/fairness_of_waiting_test.png`.
+- README sections changed: "Operations page" (the "Fairness of waiting" paragraph and the
+  screenshot).
+- Decisions: the screenshot uses Playwright (installed with pip into the venv, not added to
+  `requirements.txt`, since only this test uses it) driving the installed Chrome; Chrome's own
+  `--screenshot` captured a blank page because Streamlit loads over a websocket.
+- Problems: the bug above, found by the screenshot; the first crop was too narrow.
+
+### 8. A-tools failures — ✅ Done
+- Test (database copy built as for K2, all 20 samples in order, hashes identical; kept until the
+  reasons were read, then deleted): S02 refer, S12 deny, S20 refer each failed with
+  `NUMBER: explanation states numbers no tool returned: 0.5`; S06 refer passed this time. K2's S06
+  explanation (E019), validated again by the same code against the same snapshot, fails on the
+  same `0.5`. All 20 K2 A-tools explanations re-validated for numbers: exactly these 4 fail; 4
+  others citing 0.5 pass because an unrelated value rounds to 0.5 at one decimal (S03, S05
+  0.5429; S07 0.4757; S19 0.498).
+- Changes: `eval/results/2026-11-04/compare_m3.md` (a "Why 4 A-tools answers failed validation"
+  section); README "Phase 3 comparisons" and "Explanation ratings".
+- README sections changed: "Evaluation".
+- Decisions: no code change. Putting the threshold into the snapshot would change every snapshot
+  hash and break the comparison with K2; the value-matching limit of the number check is reported.
+- Problems: the rerun's calls took 200 to 370 s each (K2's median was 11 s).
+
+### 9. README wording — ✅ Done
+- Test: read through; no "Limitations" entry covers these points (none needed removing).
+- Changes: "Test data" (originals kept byte for byte; 2 deposits, so the weekly **and monthly**
+  samples, 11 of 20, get `PAY_FREQUENCY_INCONSISTENT`; S21 passes, S23's employer mismatch
+  caught); "Simulated receiver" (notices marked SAMPLE; real notice wording out of scope);
+  "Operations page" (fairness of waiting: groups from 100, "not recorded" at sample volume, the
+  item 7 test); "Evaluation" (the panel, the format instruction, checks against the case summary,
+  agreement, Kev's recognizable format).
+- Decisions: the additions file says "weekly samples"; the case summaries show monthly samples
+  get the flag too (2 deposits where 1 is expected), so the README says both.
+- Problems: none.
+
+### 9b. Next steps: governance — ✅ Done
+- Changes: README "Next steps": a "Governance" group (officer sign-in, two different approvers,
+  no self-approval, the low-confidence escalation policy), and Kev's explanation for approve and
+  refer as the first priority, citing item 5. The old priority "rate the explanations" is done
+  and was replaced; "real authentication" moved into the Governance group. No code changes.
+
+### 10. Design decision records — ✅ Done
+- Changes: README "Design decision records": Kev as the only official mode updated (speed and
+  local vs network, planted mismatches 5/5, explanation scores, item 1, item 6, the officer
+  decides; refer rates 1/20 vs 7/20 as the trade-off); new: in-place schema migration (backup,
+  integrity check; rechecked read-only: `PRAGMA integrity_check` ok, all 13 states in the
+  constraint), outside AIs for the rating (the rule 15 exception decided by the team; the case
+  summaries print no name, gender or age), original samples kept unchanged.
+- Problems: a first draft gave the rating a reason ("before Milestone 3") that no source states;
+  it was removed.
+
+### 11. Final checks — ✅ Done
+- Test:
+  - Milestone 3 cases with Kev: **9 of 9** (2026-11-05, `--out` a scratch folder, so the committed
+    results and `docs/` images are unchanged; the header reads "Official decision mode that ran:
+    kev").
+  - `eval/run_cases.py`: 6 of 6 pass (scratch `--out`).
+  - All 7 pages render (AppTest, database copy with 3 sample applications). All 5 Mermaid
+    diagrams render (Mermaid 10.9.1, headless Chrome).
+  - The 41 original sample files match `samples/originals.sha256`.
+  - The real `loans.db`: no new row (45,000 `historical_loans`, `audit_log` still 6 rows, every
+    other table empty); the real `receiver.db`: 0 requests, its 1 `faults` row; `uploads/` empty;
+    no `inbox/`. `git log --all -- .env` prints nothing.
+  - The earlier per-part scratch tests (A1, B, C, …) were not kept in the repository, so they
+    could not be rerun; the Milestone 3 and Milestone 2 cases cover their paths.
+- Changes: `.gitignore` (`!eval/results/**/ratings/*.csv` so the rater files are committed;
+  `eval/results/**/case_summaries/` so the summaries are not).
+- Problems: none.
+
 ## Phase 3 summary
 
 | Part | Step | Status | Note |
@@ -761,33 +976,40 @@ display (`app/shared.py`) is in the H and J commit.
 | L | Production design and cost | ✅ Done | $0.000215 per application, $0.81 a month at 3,750; page 4 preselection bug fixed |
 | M | Documentation | ✅ Done | |
 | N | Final checks | ⚠️ Done with issues | 3 test rows in the real `loans.db` (see N) |
+| + | 1 Shadow escalation | ✅ Done | Real disagreement on S01 (Kev deny, Qwen refer) → `escalated`; 3 earlier tries `LLM_ERROR` |
+| + | 2 Clean Qwen run of the M3 cases | ❌ Failed | Stopped by the user: Qwen averaged 421 s per decision call (2 of 5 answered); reverted to Kev only; old file kept |
+| + | 3 `docs/production.md` | ✅ Done | Officer 10 min (5 to 20), $6.15 per case; sampled shadow chosen |
+| + | 4 Operations: review time, chat cost | ✅ Done | `operating_cost.py`; tested on a copy |
+| + | 5 Explanation evaluation | ✅ Done | Kev 4.98 / 5.00 / 4.00; Kev names no driver on approve and refer; 0.5: raters 2 and 3 right |
+| + | 6 Sampled shadow mode | ✅ Done | `SHADOW_MODE=sample`, every 10th id; disagreement escalates (stubbed Qwen in the test) |
+| + | 7 Fairness of waiting | ✅ Done | 600 generated cases; "nan" display bug fixed; screenshot in `docs/` |
+| + | 8 A-tools failures | ✅ Done | All 4: the unsupported number 0.5 (the prompt's threshold) |
+| + | 9, 9b, 10 README | ✅ Done | Wording, governance next steps, 4 decision records |
+| + | 11 Final checks | ✅ Done | M3 with Kev 9 of 9; run_cases 6 of 6; pages and diagrams render; no new real rows |
 
 No required Milestone 3 test (Part F) is failing.
 
+In the Phase 3 additions, item 2 failed (stopped by the user because Qwen was too slow); every other item is done.
+
 ## Waiting for the user
 
-1. **Speed test result:** Kev was faster (median 2.89 s vs 43.43 s per application), so by your
-   rule Kev is now the only official decision mode. No decision is needed, but please review
-   Part K's quality figures. Kev recommended `deny` on 4 cases the other modes referred (S01,
-   S02, S08, S11), and the modes agreed on 14 of 20.
-2. **3 test rows in the real `loans.db`** (`audit_log` rows 2 to 4, "llm call: debug vision").
-   Choose one: leave them (they are labeled and hold no applicant data); or restore the
-   pre-migration backup `loans.pre-migration-20261104T090859Z.db` (taken before the rows, but
-   from before the schema migration, which reruns on the next start); or delete the three rows,
-   which needs the append-only trigger lifted for that one statement.
-3. Rate the 60 explanations in `eval/results/2026-11-04/explanations_blind.csv` blind (the key is
-   in `explanations_key.json`).
-4. Inputs marked _to be provided by the team_ in `docs/production.md`:
-   - a real officer review time;
-   - the number of chat questions per month;
-   - the real notice and core banking systems and their fees, if any;
-   - the `qwen3.5:latest` model size, for pricing.
-5. Repository changes to confirm:
-   - `.gitignore`: `docs/` → `docs/archive/`, `samples/` un-ignored, an exception for
-     `explanations_blind.csv`.
-   - New `.gitattributes` (`samples/** -text`).
-   - `KEV_BASE_URL` in `.env` changed to `http://localhost:8000`.
-   - `CLAUDE.md` left untracked.
-6. Earlier points still open: the `PAY_FREQUENCY_INCONSISTENT` warnings on original samples
-   (their statements always show 2 deposits), and the legal wording of the adverse action notice
-   template.
+1. **Item 2 (clean Qwen run of the Milestone 3 cases) was stopped** at your request: Qwen averaged
+   421 s per decision call (2 of 5 answered, in 174 s and 129 s; 3 got no answer within 600 s).
+   Kev is the only accepted mode again. `m3_cases_qwen.md` is still the old run from before
+   Part H. Decide whether to rerun it on a day the school server is fast, or drop it.
+2. **The real `loans.db` has 6 `audit_log` rows, not 3:** rows 2 to 4 are the "debug vision" test
+   rows from Part N; rows 5 and 6 are "worker started" and "dashboard started" (2026-11-04
+   10:23 UTC), from a start of the services against the real file. Options as before: leave them,
+   restore the pre-migration backup, or delete them (needs the append-only trigger lifted).
+3. **Sampled shadow mode was tested with a stubbed Qwen answer** (item 6); the real-model
+   escalation is item 1. With the server this slow, a shadowed case adds minutes, not 42 s.
+4. **The number check matches values, not meaning** (item 8): four A-tools explanations citing
+   "0.5" passed because an unrelated value rounds to 0.5. Decide whether to put the policy
+   thresholds into the snapshot (it changes every snapshot hash) or leave it as reported.
+5. **Kev's explanation template** names no driver on approve and refer (item 5); the fix is the
+   first item in README "Next steps".
+6. Repository changes to confirm: `.gitignore` (rater CSVs committed, `case_summaries/`
+   ignored); `.env` and `.env.example` now `SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`;
+   Playwright installed in the venv (pip) for the screenshot and the diagram check, not in
+   `requirements.txt`. `CLAUDE.md` and `PHASE3_ADDITIONS.md` left untracked.
+7. Still open from before: the legal wording of the adverse action notice template.

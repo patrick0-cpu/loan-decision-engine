@@ -8,8 +8,9 @@
     5a rule checks               code, plus consistency checks across the documents (code)
     6  Risk Scorer               ML (EBM), then the input snapshot (code)
     7  decision                  Kev 4B (typed questions), the only official mode; with
-                                 SHADOW_MODE=true Qwen (one call on the case summary) also runs,
-                                 unofficial. Both read only the snapshot
+                                 SHADOW_MODE=true (every case) or sample (every Nth case) Qwen
+                                 (one call on the case summary) also runs, unofficial. Both read
+                                 only the snapshot
     8  output validation         code
     9  Review Gatekeeper         code; then Kev scores the case's queue priority (H5)
     10 loan officer review       human, on the review page (never here)
@@ -229,7 +230,7 @@ def decision_mode() -> str:
     if mode not in OFFICIAL_MODES:
         import warnings
         warnings.warn(f"DECISION_MODE={mode!r} is not an official mode; using kev "
-                      "(qwen runs only as the shadow mode, SHADOW_MODE=true)")
+                      "(qwen runs only as the shadow mode, SHADOW_MODE=true or sample)")
         return "kev"
     return mode
 
@@ -493,7 +494,7 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
                     "validation passed" if not res.failures else "validation failed", app_id,
                     failures=res.failures, attempts=res.attempts, mode=mode)
             s.commit()
-            if settings.flag("SHADOW_MODE"):
+            if settings.shadow_runs(app_id):  # true: every case; sample: every Nth by id
                 other = "qwen" if mode == "kev" else "kev"
                 shadow = decision.run(other, s, app_id, snap.hash, snap.data, model=model,
                                       use_llm=llm_problem(app) is None)

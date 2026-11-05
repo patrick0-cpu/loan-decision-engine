@@ -204,7 +204,7 @@ for _col, _name in ((_l, "gender"), (_r, "age band")):
             st.caption("No reviewed or waiting applications yet.")
         else:
             _df["median_wait_h"] = _df["median_wait_h"].map(
-                lambda v: f"{v:.2f}" if v is not None else f"(fewer than {monitor.MIN_GROUP} cases)")
+                lambda v: f"{v:.2f}" if pd.notna(v) else f"(fewer than {monitor.MIN_GROUP} cases)")
             st.dataframe(_df.rename(columns={"group": "Group", "cases": "Cases",
                                              "median_wait_h": "Median wait (h)"}),
                          hide_index=True, width="stretch")

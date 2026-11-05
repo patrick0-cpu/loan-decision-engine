@@ -152,6 +152,32 @@ c[5].metric("Duplicate events detected", duplicates)
 st.markdown("**Outbox actions by status:** " + (", ".join(f"{k} {v}" for k, v in sorted(ob_counts.items()))
                                                or "none") + (" · **sending is PAUSED**" if paused else ""))
 
+# ------------------------------------------------------------------ review time and chat cost
+import operating_cost  # noqa: E402
+
+with Session(engine()) as s:
+    rc = operating_cost.review_cost(s)
+    cc = operating_cost.chat_cost_this_month(s)
+st.subheader("Review time and chat cost")
+c = st.columns(4)
+c[0].metric("Median review time (min)", f"{rc['median_minutes']:.1f}" if rc["median_minutes"] is not None else "–",
+            help="From \"opened case\" on page 4 to the decision, per decision; reviews over "
+                 f"{operating_cost.REVIEW_TIME_MAX_MINUTES} minutes are ignored.")
+c[1].metric("Officer cost per case", f"${rc['cost_per_case']:.2f}" if rc["cost_per_case"] is not None else "–",
+            help="Review minutes × wage / 60.")
+c[2].metric(f"Chat cost this month ({cc['month']})",
+            f"${cc['low']:.4f} to ${cc['high']:.4f}" if cc["calls"] else "$0",
+            help="The assistant's logged input and output tokens, at the lowest and highest "
+                 "OpenRouter provider price for the same model.")
+c[3].metric("Chat LLM calls this month", cc["calls"])
+st.caption(f"From audit_log. Review time: {rc['reviews']} decisions with an \"opened case\" row; "
+           f"wage ${rc['wage']} an hour (BLS median for loan officers, {rc['wage_as_of']}, "
+           f"{rc['wage_source']}). Chat: {cc['input_tokens']:,} input and {cc['output_tokens']:,} "
+           f"output tokens; OpenRouter prices looked up {cc['looked_up']}, for the same model from "
+           "hosted providers, not the school server's cost (which is nothing per call)."
+           + (f" {cc['unpriced_calls']} calls used a model with no listing and are not priced."
+              if cc["unpriced_calls"] else ""))
+
 # ------------------------------------------------------------------ interventions
 st.subheader("Interventions")
 st.caption("Each needs your name and is recorded as an event; the worker applies it and writes "
@@ -263,10 +289,22 @@ def shadow_view():
                         "Official mode": off.mode if off else "", "Official": off.recommendation if off else "",
                         "Shadow mode": r.mode, "Shadow": r.recommendation,
                         "Agree": "yes" if off and off.recommendation == r.recommendation else "NO"})
-    st.subheader("Shadow mode (evaluation only)")
-    st.caption("With SHADOW_MODE=true the other decision mode also runs on the same snapshot; its "
-               "record is unofficial and shown only here. A disagreement escalates the case.")
+    import settings
+    st.subheader("Shadow mode (the safeguard on Kev's recommendations)")
+    mode = settings.get("SHADOW_MODE").strip().lower()
+    st.caption(f"SHADOW_MODE={mode}"
+               + (f", every {int(settings.number('SHADOW_SAMPLE_EVERY'))}th application by id"
+                  if mode == "sample" else "")
+               + ". On a shadowed case Qwen (Mode A) also runs on the same snapshot; its record is "
+               "unofficial and shown only here. A disagreement escalates the case to the senior "
+               "officer.")
     if out:
+        compared = [r for r in out if r["Official"]]
+        agree = sum(r["Agree"] == "yes" for r in compared)
+        c1, c2 = st.columns(2)
+        c1.metric("Shadowed cases (last 100)", len(compared))
+        c2.metric("Agreement with Kev", f"{agree}/{len(compared)} ({agree / len(compared):.0%})"
+                  if compared else "–")
         st.dataframe(pd.DataFrame(out), hide_index=True, width="stretch")
     else:
         st.caption("No shadow records.")

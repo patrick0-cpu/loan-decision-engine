@@ -587,15 +587,31 @@ def export_timeline(env: Env, app_id: int, name: str, title: str, docs: Path) ->
     for e in entries:
         kinds[e.kind] = kinds.get(e.kind, 0) + 1
     names = [e.name for e in entries]
-    return f"{path.relative_to(ROOT).as_posix()} ({len(entries)} entries: {kinds}; " \
+    shown = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.as_posix()
+    return f"{shown} ({len(entries)} entries: {kinds}; " \
            f"lookup shown: {any('lookup' in n for n in names)}; restart shown: " \
            f"{any(n in ('worker started', 'dashboard started') for n in names)})"
+
+
+def official_modes(db: Path) -> list[str]:
+    """The decision modes of the official recommendation records in a case's database."""
+    try:
+        c = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        try:
+            return sorted({m for (m,) in c.execute(
+                "SELECT DISTINCT mode FROM recommendations WHERE official IS NOT 0") if m})
+        finally:
+            c.close()
+    except sqlite3.Error:
+        return []
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--only", nargs="*", help="case names to run")
-    p.add_argument("--out", default=str(ROOT / "eval" / "results"))
+    p.add_argument("--out", default=str(ROOT / "eval" / "results"),
+                   help="results folder; with a folder other than the default, the timeline "
+                        "images go there too instead of docs/")
     p.add_argument("--keep", action="store_true", help="keep the case databases (prints where)")
     args = p.parse_args()
     base = Path(tempfile.mkdtemp(prefix="loan_m3_"))
@@ -603,6 +619,8 @@ def main():
     out = Path(args.out) / date
     out.mkdir(parents=True, exist_ok=True)
     results, exports = [], []
+    images = ROOT / "docs" if Path(args.out).resolve() == (ROOT / "eval" / "results").resolve() else out
+    modes_ran: set = set()
     try:
         for name, demonstrates, verified_by, fn in CASES:
             if args.only and name not in args.only:
@@ -619,14 +637,16 @@ def main():
                          interpretation="Draft: the case did not run to the end; see the error.")
             finally:
                 env.stop_all()
+            r["decision_modes"] = official_modes(env.db)
+            modes_ran.update(r["decision_modes"])
             r.update(case=name, demonstrates=demonstrates, expected=verified_by,
                      seconds=round(time.time() - t0, 1))
             if name == "Lost confirmation" and r.get("app_id"):
                 exports.append(export_timeline(env, r["app_id"], "timeline_lost_confirmation",
-                                               "Run timeline: lost confirmation", ROOT / "docs"))
+                                               "Run timeline: lost confirmation", images))
             if name == "Pending review survives a restart" and r.get("app_id"):
                 exports.append(export_timeline(env, r["app_id"], "timeline_pending_review_restart",
-                                               "Run timeline: pending review survives a restart", ROOT / "docs"))
+                                               "Run timeline: pending review survives a restart", images))
             results.append(r)
             print(f"[{'pass' if r['ok'] else 'FAIL'}] {name}: {r['actual']}", flush=True)
     finally:
@@ -640,7 +660,9 @@ def main():
                                                   indent=1, default=str))
     lines = [f"# Milestone 3 test cases ({date})", "",
              "Each case ran on its own copy of `loans.db` and a fresh `receiver.db`, with real worker "
-             "processes. Official decision mode: Kev 4B (`DECISION_MODE=kev`). Interpretations are "
+             "processes. Official decision mode that ran (read from the official recommendation "
+             f"records): {', '.join(sorted(modes_ran)) or 'none recorded'} "
+             f"(`DECISION_MODE={os.getenv('DECISION_MODE') or 'kev'}`). Interpretations are "
              "drafts for the team to review.", "",
              "| Case | Demonstrates | Verified by | Actual | Result | Seconds |", "|---|---|---|---|---|---|"]
     for r in results:

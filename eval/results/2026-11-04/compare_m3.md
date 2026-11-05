@@ -47,3 +47,16 @@ Kev reports input tokens only (its output is scores, 0 tokens). Explanations for
 | S18 |  | approve | approve | approve |
 | S19 |  | approve | refer | approve |
 | S20 |  | deny | deny | deny |
+
+### Why 4 A-tools answers failed validation
+
+Rerun on 2026-11-04 (Phase 3 additions, item 8): A-tools on the same 4 snapshots, on a database copy built as for K2 (snapshot hashes identical: S02 `ae1d95f26291`, S06 `d696d2f7c9cd`, S12 `27f1e850ce2c`, S20 `76c5e2381f5b`), kept until the reasons were read.
+
+| Sample | K2 | Rerun | Failure |
+|---|---|---|---|
+| S02 | refer, failed | refer, failed | `NUMBER: explanation states numbers no tool returned: 0.5` |
+| S06 | refer, failed | refer, passed | K2's explanation (E019 in `explanations_blind.csv`), validated again against the same snapshot: `0.5` unsupported. The rerun's explanation didn't cite the threshold, so it passed |
+| S12 | deny, failed | deny, failed | `NUMBER: explanation states numbers no tool returned: 0.5` |
+| S20 | deny, failed | refer, failed | `NUMBER: explanation states numbers no tool returned: 0.5` |
+
+Each failing explanation says the default probability is above or below "the approval threshold of 0.5". The threshold is real (`validation.HIGH_RISK`), and A-tools knows it from its system prompt, but no tool returns it: the A-tools tools read only the snapshot, and the snapshot holds no policy threshold. So the number check is right to reject it as untraceable. The other 4 A-tools explanations that cite 0.5 (S03, S05, S07, S19) passed only because an unrelated snapshot value rounds to 0.5 at one decimal (0.5429, 0.5429, 0.4757, 0.498), a limit of matching numbers by value. No reason-code or consistency failure occurred. Each rerun call took 200 to 370 s (the school server answered thinking calls slowly that day; K2's median was 11 s).

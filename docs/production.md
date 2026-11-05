@@ -32,7 +32,6 @@ flowchart LR
   end
   LLM[("School LLM server · Ollama API<br/>outside the team's control")]
   DBS[("Database server<br/>PLANNED: only if several workers run at once")]:::planned
-  REAL["Real notice service and core banking APIs<br/>PLANNED (the receiver stands in for them)"]:::planned
   DASH -->|"events"| DB
   WORK <-->|"claims events, writes results"| DB
   WORK --> UP & MOD
@@ -43,7 +42,6 @@ flowchart LR
   WORK -->|"send_notice, book_loan, lookup"| RCV --> RDB
   WORK -.->|"traces"| PHX
   DB -.-> DBS
-  RCV -.-> REAL
   classDef planned fill:#f2f2f2,stroke:#898781,stroke-dasharray: 2 3,color:#52514e
 ```
 
@@ -52,7 +50,7 @@ flowchart LR
 | Dashboard | Streamlit process on the team's computer | Same; a separate process from the worker (Part C) |
 | Worker | `python worker.py`, one process | Same, one worker. **Planned:** a database server if several workers run at once |
 | `loans.db` | SQLite file next to the code (WAL mode) | Same with one worker; database server planned for several |
-| `receiver.db` | SQLite file of the simulated receiver | Stands in for the real notice service and core banking system (_to be provided by the team_: which systems and their APIs) |
+| `receiver.db` | SQLite file of the simulated receiver | Same: the notice service and core banking are simulated by `receiver/`; no real systems or fees are in scope |
 | `uploads/`, `inbox/` | Folders on the team's computer | Same |
 | Kev 4B | llama.cpp server on `localhost:8000` | Next to the worker |
 | LLM | School server (`qwen3.5:35b`), outside the team's control | Same |
@@ -93,10 +91,12 @@ of the 50.
   officer_reviews 1.4, applications, risk_scores and snapshots 1 each.
 - **External actions:** 1 loan booked and 1 notice sent per approved application (receiver
   counts; 20 confirmations for 10 applications).
-- **Officer review time:** median 3.98 s from "opened case" to decision. This is the scripted
-  officer, so it is a **test measurement, not a production figure**. A real officer's time per
-  case is _to be provided by the team_ (for example, timed reviews of the sample cases by the
-  team).
+- **Officer review time:** median 3.98 s from "opened case" to decision, measured with the
+  scripted officer, so a **test measurement, not a production figure**. For the cost, the team
+  uses **10 minutes per case (low 5, high 20), estimated from the review steps on page 4**
+  (read the proposed action and the evidence, check each flag against its rule, check the
+  documents, read the notice text, record the decision). The Operations page shows the live
+  median from the audit log once real reviews are recorded.
 
 ## Cost of model operations
 
@@ -112,7 +112,10 @@ OpenRouter's public endpoint listings
 |---|---|---|---|---|
 | `qwen3.5:35b` | `qwen/qwen3.5-35b-a3b` (Qwen3.5-35B-A3B) | 7 (Darkbloom, DeepInfra, Parasail, Venice, Alibaba, AtlasCloud, SiliconFlow) | $0.065 to $0.24 | $0.75 to $1.80 |
 | Kev 4B | `jaredpalmer/kev-4b` (Kev 4B) | 2 (Phala, SiliconFlow) | $0.042 to $0.042 | $0 |
-| `qwen3.5:latest` | no listing identified for this Ollama tag | | _to be provided by the team_ (the model's size) | |
+
+`qwen3.5:latest` isn't priced: no code path calls it. It is only `LLM_MODEL`'s value, used
+when `LLM_MODEL_ACTIVE` isn't set, and an example model in `eval/run_cases.py --compare` (the
+Milestone 2 model comparison). Every LLM call measured here used `qwen3.5:35b`.
 
 These are prices for the same models from hosted providers, **not the school's cost**. The school
 server runs a quantized version, and token counts, especially for images, may differ between
@@ -121,21 +124,23 @@ services, so the result is an estimate.
 | Per completed application | Lowest | Highest |
 |---|---|---|
 | Official model operations (Kev decision + priority) | $0.000215 | $0.000215 |
-| Shadow Mode A, if `SHADOW_MODE=true` | +$0.000570 | +$0.001906 |
+| Shadow Mode A, per shadowed application | +$0.000570 | +$0.001906 |
+| Official + sampled shadow mode (`SHADOW_MODE=sample`, 1 in 10, the chosen setting) | $0.000272 | $0.000406 |
 | One chat question | $0.000606 | $0.001831 |
 
 **Monthly,** official path, volume × cost per application (team's volume input: the 45,000
 historical loans treated as one year):
 
-| Volume | Applications per month | Official model operations | With shadow mode on every case |
-|---|---|---|---|
-| Team assumption | 3,750 | $0.81 | $2.94 to $7.95 |
-| Half | 1,875 | $0.40 | $1.47 to $3.98 |
-| Double | 7,500 | $1.61 | $5.89 to $15.91 |
+| Volume | Applications per month | Shadow off | Shadow sampled, 1 in 10 (chosen) | Shadow on every case |
+|---|---|---|---|---|
+| Team assumption | 3,750 | $0.81 | $1.02 to $1.52 | $2.94 to $7.95 |
+| Half | 1,875 | $0.40 | $0.51 to $0.76 | $1.47 to $3.98 |
+| Double | 7,500 | $1.61 | $2.04 to $3.04 | $5.89 to $15.91 |
 
 Both Kev providers list the same price, so the official cost is one number rather than a range.
-Chat questions are not included: their number per month is _to be provided by the team_; the
-cost is questions × $0.000606 to $0.001831.
+**Chat:** no monthly estimate (the number of questions isn't known). The cost per question is
+$0.000606 to $0.001831, so a month costs questions × $0.000606 to $0.001831; the Operations page
+shows the chat cost so far this month from the logged token counts.
 
 ## Other costs
 
@@ -146,28 +151,50 @@ cost is questions × $0.000606 to $0.001831.
 | Compute | Kev 4B (llama.cpp) | 2 requests, 5.3 s per application | Not priced (runs on the team's computer) |
 | Compute | School LLM server | 0 vision calls per application here; 2.3 calls per chat question | Not priced (school server) |
 | Storage | `loans.db`, `uploads/` | 38,912 + 4,019 bytes per application | Not priced (measured size only) |
-| External actions | Notice service, core banking (simulated) | 1 booking + 1 notice per approved application | Not priced (_to be provided by the team_: the real systems' fees, if any) |
-| Officer review time | Loan officer | Median 3.98 s per case (scripted, test measurement) | BLS median wage for loan officers, **$36.87 per hour** (May 2025; https://www.bls.gov/ooh/business-and-financial/loan-officers.htm, looked up 2026-11-04): $0.0408 per case at the test measurement; the real figure needs a real review time (_to be provided by the team_) |
+| External actions | Notice service, core banking | 1 booking + 1 notice per approved application | Not priced: both are simulated by `receiver/`; no real systems or fees are in scope |
+| Officer review time | Loan officer | 10 minutes per case (low 5, high 20), estimated from the review steps on page 4; the scripted test officer took a median 3.98 s | BLS median wage for loan officers, **$36.87 per hour** (May 2025; https://www.bls.gov/ooh/business-and-financial/loan-officers.htm, looked up 2026-11-04); see the table below |
+
+**Officer cost,** review minutes × wage / 60, at $36.87 an hour:
+
+| Review time per case | Per case | Per month at 1,875 | At 3,750 (team assumption) | At 7,500 |
+|---|---|---|---|---|
+| Low, 5 minutes | $3.07 | $5,760.94 | $11,521.88 | $23,043.75 |
+| **Estimate, 10 minutes** | **$6.15** | **$11,521.88** | **$23,043.75** | **$46,087.50** |
+| High, 20 minutes | $12.29 | $23,043.75 | $46,087.50 | $92,175.00 |
+
+The review times are estimated from the review steps on page 4, not measured with real
+officers.
 
 ## Strongest cost-saving opportunity
 
-The measurements point to one clear choice: **keep the shadow mode off, or run it only on a
-sample of cases.** The official model operations cost $0.000215 per application. Turning the
-shadow mode on adds $0.000570 to $0.001906, which is 3 to 9 times the official cost. It also adds
-a median of 42.4 s to processing (median 20.7 s with half the cases shadowed, against about 5 s
-for Kev alone).
+**The chosen setting: sampled shadow mode** (`SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`).
+Kev is the only official mode; on every 10th application (by id) Qwen Mode A also runs on the
+same snapshot as an unofficial second opinion, and a disagreement escalates the case to the
+senior officer. The measured cost of the three settings:
 
-The trade-off, from Part K: Kev and Qwen disagreed on 6 of 20 snapshots. Every disagreement
-escalates a case to the senior officer in shadow mode, so turning it off loses that second
-opinion on the cases where the modes differ. Running it on a sample keeps a measurement of
-agreement over time at a fraction of the cost.
+| Shadow mode | Model cost per application | Monthly at 3,750 | Added processing time | Second opinion |
+|---|---|---|---|---|
+| Off (`false`) | $0.000215 | $0.81 | none | none |
+| **Sampled, 1 in 10 (`sample`, chosen)** | **$0.000272 to $0.000406** | **$1.02 to $1.52** | **42.4 s median on 1 case in 10** | **on 10% of cases, and an agreement rate over time** |
+| Every case (`true`) | $0.000785 to $0.002121 | $2.94 to $7.95 | 42.4 s median on every case | on every case |
+
+Shadow on every case costs 3 to 9 times the official model operations and adds a median 42.4 s
+to each case (the measured median with the shadow call, against about 5 s for Kev alone). Sampled,
+it adds 27% to 89% to the model cost and the extra time falls on 1 case in 10.
+
+The trade-off, from Part K: Kev and Qwen disagreed on 6 of 20 snapshots. With every case shadowed,
+every disagreement reaches the senior officer; sampled, about 1 in 10 of them does, and the other
+cases rely on Kev alone, with the officer deciding every case. The sample still measures how often
+the modes agree (shown on the Operations page), so a drift in Kev's recommendations shows up over
+time.
 
 Text-and-OCR-first extraction is already in place. It avoided every vision call here (0 of 50
 documents in Part K needed one, against 2 image calls per application in Milestone 2).
 
-At any of these prices, model operations are small next to officer time: even the scripted
-4-second review ($0.0408) costs about 190 times the official model operations. Real review time
-is _to be provided by the team_.
+At any of these prices, model operations are small next to officer time: at the 10-minute
+estimate, a review costs $6.15, more than 15,000 times the sampled model cost per application
+($0.000406 at the highest price). Fewer cases needing a long review would save far more than any
+change to the model calls, but the officer decides every case by design (rule 3).
 
 ## Latency and reliability
 
