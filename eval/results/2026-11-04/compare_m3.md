@@ -50,7 +50,7 @@ Kev reports input tokens only (its output is scores, 0 tokens). Explanations for
 
 ### Why 4 A-tools answers failed validation
 
-Rerun on 2026-11-04 (Phase 3 additions, item 8): A-tools on the same 4 snapshots, on a database copy built as for K2 (snapshot hashes identical: S02 `ae1d95f26291`, S06 `d696d2f7c9cd`, S12 `27f1e850ce2c`, S20 `76c5e2381f5b`), kept until the reasons were read.
+Rerun on 2026-11-04: A-tools on the same 4 snapshots, on a database copy built as for K2 (snapshot hashes identical: S02 `ae1d95f26291`, S06 `d696d2f7c9cd`, S12 `27f1e850ce2c`, S20 `76c5e2381f5b`), kept until the reasons were read.
 
 | Sample | K2 | Rerun | Failure |
 |---|---|---|---|

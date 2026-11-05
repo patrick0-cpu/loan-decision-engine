@@ -28,7 +28,6 @@ TRANSITIONS: list[Rule] = [
     Rule("submitted", "incomplete", "stopped_incomplete", "a required document is missing or rejected"),
     Rule("submitted", "start_processing", "processing", "the application is complete"),
     Rule("processing", "workflow_complete", "in_review", "steps 1 to 9 finished"),
-    Rule("processing", "workflow_escalated", "escalated", "steps 1 to 9 finished and the decision modes disagree (shadow mode)"),
     Rule("processing", "workflow_failed", "failed", "a step raised an error the workflow can't recover from"),
     Rule("processing", "mark_stopped", "stopped_incomplete", "an interrupted run is closed by an officer"),
     # review
@@ -38,6 +37,7 @@ TRANSITIONS: list[Rule] = [
     Rule("in_review", "senior_approve", "approved", "a senior officer approves directly (counts as both approvals)"),
     Rule("in_review", "senior_deny", "denied", "a senior officer denies directly"),
     Rule("in_review", "officer_disagrees", "escalated", "the officer's decision differs from the official recommendation"),
+    Rule("in_review", "shadow_disagrees", "escalated", "the shadow decision mode, run after the case entered review, recommends differently and no officer has decided yet"),
     Rule("in_review", "officer_deny", "denied", "the officer denies (reason codes required)"),
     Rule("in_review", "request_info", "pending_applicant", "the officer asks the applicant for more information"),
     Rule("in_review", "rerun_checks", "processing", "an officer reruns steps 3 to 9 after a correction"),

@@ -22,7 +22,7 @@ K2's validation pass rate is the code-measured check: every number in the explan
 
 **Raters 2 and 3 were right** that the statement is true. The threshold is part of the decision code: `validation.py` sets `HIGH_RISK = 0.5` ("no approve at or above this default probability"), and output validation rejects an approve at or above it, for every mode. A-tools learns it from its system prompt ("Recommend approve only if there are no critical flags and the default probability is below 0.5", `coordinator.py`). Each of the 8 states the comparison in the right direction (table below). Rater 1 was right that the case summary doesn't print it: neither the snapshot nor the A-tools tools (which read only the snapshot) return 0.5, so a rater working from the summary couldn't confirm it.
 
-The same fact explains the 4 A-tools answers that failed K2's validation (item 8 of the Phase 3 additions, `compare_m3.md`): S02, S06, S12 and S20 failed with `NUMBER: explanation states numbers no tool returned: 0.5`. The other 4 that cite 0.5 (S03, S05, S07, S19) passed only because an unrelated snapshot value rounds to 0.5 at one decimal (0.5429, 0.5429, 0.4757 and 0.498): the number check matched the right digits from the wrong source.
+The same fact explains the 4 A-tools answers that failed K2's validation (see `compare_m3.md`): S02, S06, S12 and S20 failed with `NUMBER: explanation states numbers no tool returned: 0.5`. The other 4 that cite 0.5 (S03, S05, S07, S19) passed only because an unrelated snapshot value rounds to 0.5 at one decimal (0.5429, 0.5429, 0.4757 and 0.498): the number check matched the right digits from the wrong source.
 
 | Row | Sample | Default probability | Statement |
 |---|---|---|---|

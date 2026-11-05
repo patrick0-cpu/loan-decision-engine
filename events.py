@@ -21,7 +21,8 @@ def _db_time(dt) -> str:
 
 TYPES = ("application_submitted", "review_decision", "notice_approval", "rerun_checks",
          "resume_run", "mark_stopped", "cancel_action", "retry_action", "pause_sending",
-         "resume_sending", "review_deadline", "approval_expired", "receiver_confirmation")
+         "resume_sending", "review_deadline", "approval_expired", "receiver_confirmation",
+         "shadow_decision")
 
 
 def new_event_id(prefix: str = "evt") -> str:

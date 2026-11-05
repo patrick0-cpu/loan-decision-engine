@@ -146,7 +146,7 @@ shows the chat cost so far this month from the logged token counts.
 
 | Category | Component | Measured quantity | Price |
 |---|---|---|---|
-| Compute | Worker process | Median 20.7 s per application end to end (5.3 s of it Kev without shadow; the other cases also ran the shadow Qwen call, median 42.4 s) | Not priced (team input: report as a quantity) |
+| Compute | Worker process | Median 20.7 s per application end to end in the cost run (5.3 s of it Kev; 5 of the 10 cases also ran the shadow Qwen call, median 42.4 s, which now runs after the case is in review) | Not priced (team input: report as a quantity) |
 | Compute | Dashboard process | One Streamlit process | Not priced |
 | Compute | Kev 4B (llama.cpp) | 2 requests, 5.3 s per application | Not priced (runs on the team's computer) |
 | Compute | School LLM server | 0 vision calls per application here; 2.3 calls per chat question | Not priced (school server) |
@@ -169,18 +169,22 @@ officers.
 
 **The chosen setting: sampled shadow mode** (`SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`).
 Kev is the only official mode; on every 10th application (by id) Qwen Mode A also runs on the
-same snapshot as an unofficial second opinion, and a disagreement escalates the case to the
-senior officer. The measured cost of the three settings:
+same snapshot as an unofficial second opinion, after the case is in the review queue, and a
+disagreement escalates the case to the senior officer if no officer has decided it yet. The
+measured cost of the three settings:
 
 | Shadow mode | Model cost per application | Monthly at 3,750 | Added processing time | Second opinion |
 |---|---|---|---|---|
 | Off (`false`) | $0.000215 | $0.81 | none | none |
-| **Sampled, 1 in 10 (`sample`, chosen)** | **$0.000272 to $0.000406** | **$1.02 to $1.52** | **42.4 s median on 1 case in 10** | **on 10% of cases, and an agreement rate over time** |
-| Every case (`true`) | $0.000785 to $0.002121 | $2.94 to $7.95 | 42.4 s median on every case | on every case |
+| **Sampled, 1 in 10 (`sample`, chosen)** | **$0.000272 to $0.000406** | **$1.02 to $1.52** | **none (42.4 s median of worker time on 1 case in 10, after the case is in review)** | **on 10% of cases, and an agreement rate over time** |
+| Every case (`true`) | $0.000785 to $0.002121 | $2.94 to $7.95 | none (42.4 s median of worker time on every case, after review) | on every case |
 
-Shadow on every case costs 3 to 9 times the official model operations and adds a median 42.4 s
-to each case (the measured median with the shadow call, against about 5 s for Kev alone). Sampled,
-it adds 27% to 89% to the model cost and the extra time falls on 1 case in 10.
+Shadow on every case costs 3 to 9 times the official model operations; sampled, it adds 27% to
+89%. Neither delays a case: the shadow call runs after the case is in the review queue, so the
+officer can start at once. Its time (a median 42.4 s per call in the cost run) is worker time
+while the case waits for the officer. The one effect on the queue: a disagreement found after
+the officer has opened the case moves it to the senior officer, unless the officer has already
+decided.
 
 The trade-off, from Part K: Kev and Qwen disagreed on 6 of 20 snapshots. With every case shadowed,
 every disagreement reaches the senior officer; sampled, about 1 in 10 of them does, and the other
@@ -202,7 +206,7 @@ change to the model calls, but the officer decides every case by design (rule 3)
 
 | Target (team input) | Measured | Met? |
 |---|---|---|
-| Processing (submitted → recommendation ready) under 2 minutes | Median 20.7 s, slowest 56.3 s (10 applications, 5 with the shadow Qwen call); Kev decision alone 2.9 s median (speed test, 20 snapshots, slowest 3.3 s) | **Met** |
+| Processing (submitted → recommendation ready) under 2 minutes | Median 20.7 s, slowest 56.3 s in the cost run (10 applications; 5 then ran the shadow Qwen call before the hand-over, an ordering since changed). The shadow call now runs after the case is in review: in the ordering test, three shadowed cases each reached `in_review` in about 6 s. Kev decision alone 2.9 s median (speed test, 20 snapshots, slowest 3.3 s) | **Met** |
 | Full case (submitted → decision carried out) within 48 hours | Median 80.6 s, slowest 304.7 s with a scripted officer | **Met in the test**; with real officers it depends on their review time and the escalation path (the review deadline escalates a case after 48 h) |
 
 **Every timeout and retry limit in the code:**

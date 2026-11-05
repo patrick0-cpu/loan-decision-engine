@@ -107,18 +107,18 @@ flowchart TD
   S5 --> S6["6 · Risk Scorer<br/>ML · EBM probability + contributions"]:::ml
   S6 --> SN["Input snapshot + case summary<br/>CODE · hashed; both modes read only this"]:::code
   SN --> S7["7 · Decision, mode B (official)<br/>KEV 4B · Q1 recommendation, Q2 reasons, Q3 consistency"]:::kev
-  SN -.->|"SHADOW_MODE=sample (every 10th case) or true"| S7A["Mode A (unofficial)<br/>LLM · one call on the case summary"]:::llm
   S7 -->|"Kev doesn't answer (timeout, 1 retry)"| KU["no recommendation, no Qwen backup<br/>refer · KEV_UNAVAILABLE"]:::code
   KU --> S9
   S7 --> S8["8 · Output validation<br/>CODE · schema, reason codes, every number, consistency"]:::code
-  S7A --> S8
-  S8 --> S9["9 · Review Gatekeeper<br/>CODE · recommendation rows (official + shadow)"]:::code
-  S9 -->|"modes disagree (shadow)"| ESC["escalated to a senior officer"]:::code
+  S8 --> S9["9 · Review Gatekeeper<br/>CODE · official recommendation row"]:::code
   S9 -->|"critical flag, failed validation, needs_review, low confidence,<br/>Kev uncertain (top two Q1 within 0.2) or unavailable"| MK["marked for additional review<br/>reasons listed"]:::code
   S9 --> PR["Queue priority · KEV (conflict, delay_risk)<br/>once per snapshot; rules if Kev is down"]:::kev
   MK --> S10
-  ESC --> S10
+  ESC["escalated to a senior officer"]:::code --> S10
   PR --> S10["10 · Officer review · in_review<br/>HUMAN · sees the proposed action, evidence, rules, conflicts"]:::human
+  S10 -.->|"shadowed case (SHADOW_MODE=sample: every 10th; true: every case),<br/>after the case is in review: shadow_decision event"| SH["Shadow decision, Mode A (unofficial)<br/>LLM · one call on the case summary · worker"]:::llm
+  SH -.->|"disagrees with Kev and no officer decision yet"| ESC
+  SH -.->|"disagrees, but already decided"| SHR["disagreement recorded on the shadow record only"]:::code
   S10 -->|"no decision within REVIEW_DEADLINE_HOURS"| ESC
   S10 -->|"corrects a field, then Re-run checks (event)"| S3
   S10 -->|"approve (event, bound to the content hash)"| AP{"loan above SECOND_APPROVAL_ABOVE<br/>or the officer disagrees?"}:::code
@@ -142,7 +142,8 @@ flowchart TD
 ```
 
 Legend: blue = code, orange = LLM (school server), purple = Kev 4B (local), green = the EBM,
-lilac = a person, red = an end state. Dotted: only on a shadowed case (`SHADOW_MODE=sample` or `true`). Recovery of an
+lilac = a person, red = an end state. Dotted: only on a shadowed case (`SHADOW_MODE=sample` or
+`true`), which runs after the case is in review, so it never delays it. Recovery of an
 interrupted run (Resume, Mark as stopped) is described under "Run state and recovery".
 
 **How the workflow is controlled.** Steps 1 to 9 run as a fixed sequence in code
@@ -169,7 +170,7 @@ evaluation variant A-tools (Part K).
 | Rule flags | The conditions in "Rules and thresholds" | `calculations.check_rules` | Warning or critical flags |
 | Kev unavailable | `KEV_BASE_URL` doesn't answer, times out (`KEV_TIMEOUT_SECONDS`, 1 retry), returns an error, or misses an answer | `kev.ask`, `decision.run_kev` | No recommendation and no Qwen backup: `refer`, `KEV_UNAVAILABLE`; calculations, rules and score saved |
 | Kev uncertain | The top two Q1 probabilities are within 0.2 | `decision.run_kev` | `KEV_UNCERTAIN:<gap>` at the gatekeeper |
-| Shadow disagreement | The case is shadowed (`SHADOW_MODE=true`, or `sample` and its id is a multiple of `SHADOW_SAMPLE_EVERY`) and the two modes recommend differently | `workflow` (step 9) | `MODES_DISAGREE:…`; the case goes to `escalated` (senior officer) |
+| Shadow disagreement | The case is shadowed (`SHADOW_MODE=true`, or `sample` and its id is a multiple of `SHADOW_SAMPLE_EVERY`), the shadow Mode A call (run by the worker after the case is in review) answers, and it recommends differently from Kev | `workflow.shadow_decision` (`shadow_decision` event) | Still `in_review`: `MODES_DISAGREE:…` on the official record and `in_review → escalated` (`shadow_disagrees`, logged). Already decided or no longer in review: the state is unchanged and the disagreement is recorded on the shadow record only |
 | Validation failed | Schema or reason-code failure, a number not in the snapshot (or Kev's scores), approve with a critical flag or probability ≥ 0.5, or deny with no flags and probability < 0.2 (Mode A gets 1 retry on a schema or reason-code failure) | `validation.validate_recommendation` via `decision._validate` | Recommendation kept visible; `VALIDATION_FAILED: …` |
 | Marked for review | Any critical flag, failed validation, a field needing review, confidence below 0.7, Kev uncertain or unavailable, or a shadow disagreement | `validation.gatekeeper`, `workflow._recommendation_row` | `marked_for_additional_review`, reasons listed; always reviewed by the officer |
 | Interrupted run | Status neither final nor `in_review`, and no audit row for 15 minutes | `workflow.interrupted_runs` | Listed on page 4 with Resume and Mark as stopped |
@@ -189,9 +190,9 @@ evaluation variant A-tools (Part K).
 | 5a Rule and consistency checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. Consistency checks (`consistency.py`): deposits vs stated income, pay frequency vs deposit pattern, employer name across documents; `warning` flags with `source = consistency`. |
 | 6 Risk Scorer | ML | The EBM's default probability and per-term contributions. |
 | 6b Input snapshot | Code | The shared facts of the run (form, documents and fields, calculations, flags, risk score, limits) stored and hashed; `case_summary` renders them as the plain text both decision modes read. |
-| 7 Decision (Kev 4B, mode B) | Kev | One request to the local Kev with typed questions on the case summary: Q1 the recommendation (choice approve, deny, refer), Q2 for each applicable reason (flag codes and top risk drivers) whether it is a principal reason for an adverse decision (0 to 1; the top 4 at or above 0.5 become the reason codes), Q3 whether the documents are consistent about income and about employment. One `kev_judgments` row per keyword. The explanation is a template filled by code. With `SHADOW_MODE=true`, Mode A (one Qwen call, thinking on, JSON schema with consistency findings citing snapshot fields) also runs, stored as unofficial. |
+| 7 Decision (Kev 4B, mode B) | Kev | One request to the local Kev with typed questions on the case summary: Q1 the recommendation (choice approve, deny, refer), Q2 for each applicable reason (flag codes and top risk drivers) whether it is a principal reason for an adverse decision (0 to 1; the top 4 at or above 0.5 become the reason codes), Q3 whether the documents are consistent about income and about employment. One `kev_judgments` row per keyword. The explanation is a template filled by code. On a shadowed case, Mode A (one Qwen call, thinking on, JSON schema with consistency findings citing snapshot fields) runs later, after the case is in review (step 9), stored as unofficial. |
 | 8 Output validation | Code | Schema, allowed reason codes, every number in the explanation traced to the snapshot (or Kev's scores), and consistency (no approve with a critical flag or probability ≥ 0.5; no deny with no flags and probability < 0.2). Failures keep the recommendation visible and mark the case `VALIDATION_FAILED`. |
-| 9 Review Gatekeeper | Code | Writes the recommendation rows (`mode`, `official`, `snapshot_hash`), marks the case when any trigger applies, and hands it to the officer (`in_review`, or `escalated` when the shadow modes disagree). Then Kev scores its queue priority once per snapshot (`conflict`, `delay_risk`; `conflict` reuses Q3 when present). |
+| 9 Review Gatekeeper | Code | Writes the recommendation rows (`mode`, `official`, `snapshot_hash`), marks the case when any trigger applies, and hands it to the officer (`in_review`). Then Kev scores its queue priority once per snapshot (`conflict`, `delay_risk`; `conflict` reuses Q3 when present). On a shadowed case it then records a `shadow_decision` event (one per case and snapshot); the worker runs Mode A, and a disagreement escalates the case if no officer has decided it yet. |
 | 10 Officer review | Human | Confirm or correct extracted fields (`verified_by_human`), optionally **Re-run checks** (steps 3 to 9 again with the corrected values, new rows added, old rows kept, changes logged), then approve, deny (reason codes required) or request information. The decision is recorded in `officer_reviews` and the audit log. |
 
 If Kev is unavailable, the application is still saved with calculations, rule checks and the
@@ -218,10 +219,9 @@ stateDiagram-v2
   submitted --> stopped_incomplete: incomplete
   submitted --> processing: start_processing
   processing --> in_review: workflow_complete
-  processing --> escalated: workflow_escalated
   processing --> failed: workflow_failed
   processing --> stopped_incomplete: mark_stopped
-  in_review --> escalated: review_deadline, officer_disagrees
+  in_review --> escalated: review_deadline, officer_disagrees, shadow_disagrees
   in_review --> approved: officer_approve
   in_review --> awaiting_second_approval: officer_approve_needs_second
   in_review --> denied: officer_deny
@@ -272,13 +272,13 @@ states are failures or timeouts that need someone to act.
 | `submitted` | `incomplete` | `stopped_incomplete` | a required document is missing or rejected |
 | `submitted` | `start_processing` | `processing` | the application is complete |
 | `processing` | `workflow_complete` | `in_review` | steps 1 to 9 finished |
-| `processing` | `workflow_escalated` | `escalated` | steps 1 to 9 finished and the decision modes disagree (shadow mode) |
 | `processing` | `workflow_failed` | `failed` | a step raised an error the workflow can't recover from |
 | `processing` | `mark_stopped` | `stopped_incomplete` | an interrupted run is closed by an officer |
 | `in_review` | `review_deadline` | `escalated` | waiting longer than REVIEW_DEADLINE_HOURS |
 | `in_review` | `officer_approve` | `approved` | loan at or below SECOND_APPROVAL_ABOVE and the decision agrees with the recommendation (or it was refer) |
 | `in_review` | `officer_approve_needs_second` | `awaiting_second_approval` | loan above SECOND_APPROVAL_ABOVE |
 | `in_review` | `officer_disagrees` | `escalated` | the officer's decision differs from the official recommendation |
+| `in_review` | `shadow_disagrees` | `escalated` | the shadow decision mode, run after the case entered review, recommends differently and no officer has decided yet |
 | `in_review` | `officer_deny` | `denied` | the officer denies (reason codes required) |
 | `in_review` | `request_info` | `pending_applicant` | the officer asks the applicant for more information |
 | `in_review` | `rerun_checks` | `processing` | an officer reruns steps 3 to 9 after a correction |
@@ -518,7 +518,7 @@ itself costs nothing per call.
 
 **Shadow mode** (the safeguard on Kev's recommendations). The shadow view lists every shadowed
 case with Kev's and Qwen's recommendation on the same snapshot, and the agreement rate over the
-sampled cases ("Agreement with Kev", for example 1/2 (50%) in the item 6 test). With
+sampled cases ("Agreement with Kev", for example 1/2 (50%) in the sampling test). With
 `SHADOW_MODE=sample` (the setting) that is every 10th application.
 
 **Fairness of waiting** (on the Model page, next to the model's fairness report). The median hours
@@ -579,16 +579,18 @@ sequenceDiagram
   K-->>W: Probabilities and scores (no text)
   W->>S: kev_judgments (one row per keyword) and an audit row (actor kev)
   W->>W: Recommendation = Q1 choice, reason codes = Q2 at or above 0.5 (top 4),<br/>explanation = template filled by code
-  opt SHADOW_MODE=sample: every 10th application by id (true: every case)
-    W->>Q: Mode A: the case summary, one call, thinking on, JSON schema
-    Q-->>W: Findings citing snapshot fields, recommendation, reason codes, explanation
-  end
   W->>V: Every number checked against the snapshot, plus the consistency rules
   V->>S: recommendations (mode, official, snapshot_hash) and the marked reasons
   alt Kev doesn't answer
     W->>S: refer, KEV_UNAVAILABLE (no Qwen backup)
   end
   W->>K: Queue priority: conflict, delay_risk (once per snapshot)
+  opt Shadowed case (SHADOW_MODE=sample: every 10th id, true: every case), after in_review
+    W->>S: shadow_decision event (one per case and snapshot)
+    W->>Q: Mode A: the case summary, one call, thinking on, JSON schema
+    Q-->>W: Findings citing snapshot fields, recommendation, reason codes, explanation
+    W->>S: unofficial recommendation, and on a disagreement escalated if still in_review
+  end
 ```
 
 **Mode B, Kev 4B (the only official mode).** Kev is a 4-billion-parameter judgment model served
@@ -618,23 +620,32 @@ and `SHADOW_MODE`; neither is ever official. Why Kev is the only official mode: 
 `true` or `sample`; the setting is `sample` with `SHADOW_SAMPLE_EVERY=10`. On every 10th
 application, chosen by application id (id divisible by 10, so the choice is reproducible), Qwen
 Mode A also runs on the same snapshot and is stored as an unofficial record (`official = false`).
-Kev's record stays the official one. When the two recommendations differ, the case gets
-`MODES_DISAGREE:kev=…,qwen=…` and goes to `escalated`, the senior officer's queue, as with
-`true`. The Operations page shows the agreement rate over the sampled cases. Cost and time: the
-shadow call costs $0.000570 to $0.001906 at OpenRouter prices and a median 42 s, so sampling 1 in
-10 adds $0.000057 to $0.000191 per application on average (see "Production design and cost").
-Tested on a database copy (S01 to S20 with Kev; the Qwen answer stubbed because the school server
-was too slow that day): only applications 10 and 20 ran the shadow mode; 10 disagreed and was
-escalated, 20 agreed and stayed in review.
+Kev's record stays the official one. The shadow call runs **after the case is in the review
+queue**, so it never delays a case: the workflow hands the case to `in_review`, records a
+`shadow_decision` event (one per case and snapshot), and the worker runs Mode A when it handles
+that event. When the two recommendations differ and no officer has decided the case yet, the case
+gets `MODES_DISAGREE:kev=…,qwen=…` and moves `in_review → escalated` (event `shadow_disagrees`,
+logged), to the senior officer's queue. If an officer has already decided it, nothing about the
+case changes and the disagreement is recorded on the shadow record only. The Operations page shows
+the agreement rate over the sampled cases. Cost: the shadow call costs $0.000570 to $0.001906 at
+OpenRouter prices (median 42 s, spent while the case already waits for the officer), so sampling 1
+in 10 adds $0.000057 to $0.000191 per application on average (see "Production design and cost").
+
+Tested on database copies with a simulated Qwen answer; the escalation with the real model is
+shown on S01 below. Sampling: of S01 to S20 (ids 1 to 20), only 10 and 20 ran the shadow mode.
+Ordering: three shadowed cases each reached `in_review` in about 6 s with no Qwen call made; the
+worker then ran the shadow calls. The case still in review whose shadow disagreed went to
+`escalated`; the case an officer had approved first stayed on its path (`completed`) with the
+disagreement only on its shadow record; the case whose shadow agreed stayed in review.
 
 **Shadow escalation on a real disagreement.** With `SHADOW_MODE=true` on K2's snapshot of S01 (the
 same hash, `c38df31182a9`; in K2 Kev said deny and Mode A refer), on a database copy: Kev
 recommended `deny` (official) and Qwen `refer` (unofficial, 212 s), both records with the same
 snapshot hash; the official record carries `MODES_DISAGREE:kev=deny,qwen=refer`, and the case
-went `processing → escalated` (event `workflow_escalated`), to the senior officer's queue. The
-first three tries that day ended in `LLM_ERROR` (the school server didn't answer the thinking call
-within 120 s, then 300 s), which left the case `in_review` with no disagreement counted: a
-shadow call that fails never escalates on its own.
+was escalated to the senior officer's queue. That run used the earlier ordering, in which the
+shadow call ran before the hand-over (`processing → escalated`); the shadow now runs after the case
+is in review (`in_review → escalated`). A shadow call that gets no answer (`LLM_ERROR`) leaves the
+case in review and never escalates it on its own.
 
 **Queue priority (H5).** Separate from the decision: rule tiers first (1 "Act now": failed
 external actions, approvals expiring within `DUE_SOON_HOURS`, overdue cases; 2 "Escalated";
@@ -772,6 +783,16 @@ approval and outbox action), applicant files in `uploads/`, and the record of wh
 Kev and Phoenix run locally; the only service outside the team's computer is the school LLM
 server. Dashed orange: simulated (the receiver, the inbox webhook, plus the synthetic dataset and
 generated documents); dotted grey: planned, not built.
+
+**One worker, by design.** One worker process applies every event and sends every action, on
+SQLite with one writer. Event claiming is already safe for several workers (a single
+`UPDATE … WHERE status = 'pending'` claims an event, and a stuck claim is reclaimed after a
+timeout); when several workers run at once, the database moves to a database server.
+
+**When Kev is unavailable,** a case is still saved with its calculations, rule checks and risk
+score, recommended `refer` and marked `KEV_UNAVAILABLE`; there is no Qwen backup, the queue orders
+by rules, and the officer decides. Tested in the Milestone 3 cases ("Kev stopped": the officer's
+approval still executed once).
 
 ```
 loan_system/
@@ -950,20 +971,8 @@ with the LLM; extraction accuracy 10/10 on both sampled applications; planted mi
 `eval/run_m3_cases.py` runs nine cases, each on its own copy of `loans.db` and a fresh
 `receiver.db`, with real worker processes (killed and restarted where the case says so) and, for
 the restart case, a real Streamlit server opened in a headless browser. Official decision mode:
-Kev. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md); a
-rerun on 2026-11-05 with the current code also passed 9 of 9. An earlier run with the Qwen
-decision step, 8 of 8 passing, is in `m3_cases_qwen.md`; it predates Part H and the
-case-isolation fix.
-
-**A clean Qwen run of the cases was stopped: Qwen took too long.** On 2026-11-05 the 8 original
-cases were started again with `DECISION_MODE=qwen` (temporarily accepted for this run only). After
-about an hour only 5 cases had reached the decision step. Of their 5 Qwen decision calls, 2
-answered, in 174 s and 129 s (mean 151 s), and 3 got no answer within the 600 s allowed (two
-tries of 300 s each). That is an average of **421 s per decision call**, against a median of 39 s
-for the same call in K2 and 2.9 s for Kev. The run was stopped and the temporary change reverted,
-so `kev` is again the only accepted decision mode (`DECISION_MODE=qwen` gives an official Kev
-record). `m3_cases_qwen.md` was left as it was. The school server's thinking calls were slow all
-that day (a one-line test answer took 80 s at the worst, 12 s at the best).
+Kev, 9 of 9 passing. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md);
+reruns with the current code (including the shadow call after review) also passed 9 of 9.
 
 | Case | Demonstrates | Verified by | Actual | Result |
 |---|---|---|---|---|
@@ -1114,7 +1123,7 @@ never shown to the model). **First run: 18 of 20**: the model filtered `previous
 with `true` and `loan_intent` with `venture` instead of the stored "Yes" and "VENTURE". After the
 tool description listed the exact category values (and an empty result returns them as a hint):
 **19 of 20** ([`query_eval.md`](eval/results/2026-11-04/query_eval.md)); the remaining miss
-(Q18) was the model giving up after a tool error and saying so, not a wrong number.
+(Q18): after a tool error the model said it couldn't answer, rather than giving a wrong number.
 
 ### Document Reader accuracy
 
@@ -1140,7 +1149,7 @@ workflow on all 20 samples with each model (results in `eval/results/2026-10-12/
 | Invalid-output retries used | 0 | 0 |
 | Average seconds per application | 113.3 | 38.3 |
 
-**Decision (E10 rule from `CLAUDE2.md`): `qwen3.5:35b`**, set as `LLM_MODEL_ACTIVE`. The smaller
+**Decision (the E10 rule of the Milestone 2 specification): `qwen3.5:35b`**, set as `LLM_MODEL_ACTIVE`. The smaller
 model would be used if it were within 5 points on extraction (it is: 100% vs 100%), caught at
 least as many planted mismatches (it did: 5 vs 5), and had a validation pass rate within 5 points.
 It doesn't: 89.5% vs 100%, 10.5 points lower. **This reverses the earlier one-sample choice**
@@ -1213,7 +1222,7 @@ from that script.
   The check is correct: a weekly pay stub with 2 deposits in 30 days is inconsistent. S21 (new
   layout, deposits that fit the pay frequency) passes it, and S23's planted employer mismatch is
   caught (`EMPLOYER_NAME_INCONSISTENT`).
-- **Limitations.** Generated documents: the photo-like images are simulated, not real scans;
+- **Scope of the samples.** Generated documents: the photo-like images are simulated, not real scans;
   there are only two layouts per document type; and every planted income gap is 20% or more,
   far above the 15% limit, so no sample tests a borderline case.
 
@@ -1257,13 +1266,14 @@ prices with sources, latency and reliability, operational records):
   ($3.07 and $11,521.88 at 5 minutes; $12.29 and $46,087.50 at 20). At half and double the volume
   the monthly figures halve and double (table in `docs/production.md`).
 - **Strongest saving: sampled shadow mode** as the chosen setting. Per application: off $0.000215;
-  sampled 1 in 10 $0.000272 to $0.000406; every case $0.000785 to $0.002121 and a median 42 s
-  more on every case. Sampling keeps a second opinion and an agreement rate on 10% of cases; the
+  sampled 1 in 10 $0.000272 to $0.000406; every case $0.000785 to $0.002121. The shadow call
+  runs after the case is in review, so it adds no processing time. Sampling keeps a second opinion and an agreement rate on 10% of cases; the
   trade-off is that most of the cases where the modes would disagree (6 of 20 in Part K) are not
   seen by the shadow. Officer time is by far the largest cost (more than 15,000 times the model
   cost per case at the estimate), but the officer decides every case by design.
-- **Targets:** processing under 2 minutes is **met** (median 20.7 s, slowest 56.3 s, with half
-  the cases also running the shadow call); the full case within 48 hours is **met in the test**
+- **Targets:** processing under 2 minutes is **met** (median 20.7 s, slowest 56.3 s in the cost
+  run, where half the cases still ran the shadow call before the hand-over; with the shadow after
+  review, shadowed cases reached `in_review` in about 6 s); the full case within 48 hours is **met in the test**
   (median 81 s with a scripted officer); with real officers it depends on their review time.
 
 ## What changed since Milestone 2
@@ -1295,7 +1305,7 @@ prices with sources, latency and reliability, operational records):
 | **Remove the previous-default rows and column** from training | All 22,858 applicants with a previous default are labelled repaid, an artifact of the synthetic data; kept, the model would learn that a previous default lowers risk | Train on all 45,000 rows with the column | Half the data is unused for training; prior defaulters are handled by a critical rule instead of the model | Default rate in those rows: 0.0%; cleaned rows: 22,142, default rate 45.2%. Judged by: the target check and the dataset analysis |
 | **Numbers only from code, never from a model** (updated for the snapshot and Kev) | A lending explanation must not contain a number the system didn't compute or read | Trust the model's text | Some correct-but-rephrased answers fail and get marked; descriptions of numbers are not checked, only the numbers | Step 8 now traces numbers to the snapshot (and Kev's scores); Kev's explanation is a template filled by code, so its numbers are correct by construction. On the 20 snapshots: validation passed for Kev 20/20, Mode A 20/20, A-tools 16/20 (Part K). Judged by: `validation.unsupported_numbers` |
 | **Fixed workflow; no model chooses tools in the official path** (updated: the Coordinator's tool loop is now evaluation only) | Predictable order and a complete audit trail | An agent that decides which steps to run | Less flexibility; any new check is a code change | Every run's audit log lists the same steps in the same order; the interrupted-and-resumed case completed no step twice (Milestone 3 case 6) |
-| **Kev 4B as the only official decision mode** (new) | The decision step is a fixed judgment on known facts, which a small local judgment model answers in seconds; the team's rule: if Kev is faster, Kev is the only official mode | Qwen with the case summary (Mode A), or the tool-calling Coordinator (A-tools) | Kev is more decisive: it referred 1 of 20 cases against Mode A's 7 of 20, so more cases reach the officer with a firm approve or deny. Kev writes no text, so its explanation is a template (which names no driver on approve and refer); when Kev is down there is no backup (refer, `KEV_UNAVAILABLE`) | **Speed:** median 2.89 s vs 43.43 s on the same 20 snapshots (15 times faster), slowest 3.32 s vs 76.46 s; Kev runs locally next to the worker, while Qwen goes over the network to the school server, whose decision calls averaged 421 s on 2026-11-05 (3 of 5 got no answer within 600 s; the Qwen run of the Milestone 3 cases was stopped). **Planted mismatches** not approved: Kev 5/5 (Mode A 5/5, A-tools 5/5). **Explanation panel** (three outside AIs, blind): Kev clarity 4.98, accuracy 5.00, usefulness 4.00, against Mode A 4.12, 5.00, 3.95. **Safeguards:** sampled shadow mode (Qwen on every 10th case, a disagreement escalates; tested with a stubbed Qwen answer: escalated); the shadow escalation test on a real K2 disagreement (S01: Kev deny, Qwen refer, `MODES_DISAGREE`, `escalated`); and the officer decides every case. Judged by: the team's speed rule; the quality figures are reported for the team |
+| **Kev 4B as the only official decision mode** (new) | The decision step is a fixed judgment on known facts, which a small local judgment model answers in seconds; the team's rule: if Kev is faster, Kev is the only official mode | Qwen with the case summary (Mode A), or the tool-calling Coordinator (A-tools) | Kev is more decisive: it referred 1 of 20 cases against Mode A's 7 of 20, so more cases reach the officer with a firm approve or deny. Kev writes no text, so its explanation is a template (which names no driver on approve and refer); when Kev is down there is no backup (refer, `KEV_UNAVAILABLE`) | **Speed:** median 2.89 s vs 43.43 s on the same 20 snapshots (15 times faster), slowest 3.32 s vs 76.46 s; Kev runs locally next to the worker, while Qwen goes over the network to the school server, outside the team's control. **Planted mismatches** not approved: Kev 5/5 (Mode A 5/5, A-tools 5/5). **Explanation panel** (three outside AIs, blind): Kev clarity 4.98, accuracy 5.00, usefulness 4.00, against Mode A 4.12, 5.00, 3.95. **Safeguards:** sampled shadow mode (Qwen on every 10th case, a disagreement escalates; tested with a simulated Qwen answer; the escalation with the real model is shown on S01); the shadow escalation test on a real K2 disagreement (S01: Kev deny, Qwen refer, `MODES_DISAGREE`, `escalated`); and the officer decides every case. Judged by: the team's speed rule; the quality figures are reported for the team |
 | **The decision reads only the case summary of a hashed snapshot** (new), instead of tools reading the database | Both modes, and every approval, start from the same facts; a re-run changes the hash and voids earlier approvals | Tool calling over live tables (Milestone 2) | The snapshot is larger than what a model asks for; a fact missing from the summary can't be used | Both shadow records of a case store the same snapshot hash (H4 test); A-tools on the snapshot used 60 LLM calls on 20 cases vs 20 for Mode A, median 11.18 s vs 39.16 s. Judged by: Part K |
 | **Text layer and OCR first, vision only as the fallback** (new) | Printed text read by code is exact, fast and free; the LLM is needed only where code fails | Qwen vision on every document (Milestone 2) | A parser per document type, which a new layout can break (then the fallback or the officer takes over) | All 50 documents of S01 to S25: text layer 240/240 fields, median 0.013 s per document; OCR 250/250, median 2.005 s; Qwen vision 250/250, median 3.433 s; documents needing the officer: 0/50 with the chain alone. Judged by: field accuracy against the answer keys (Part K) |
 | **Outbox with idempotency keys and lookup before retry** (new) | An external action must happen exactly once, even if the worker dies mid-send or the confirmation is lost | Send directly from the decision handler and retry on error | One more table and a worker step; actions happen seconds after approval, not instantly | Milestone 3 cases: duplicate approval event → 1 loan; lost confirmation with the worker killed → 1 lookup, 1 loan, outbox `confirmed`; 3 failed sends → `failed`, Retry with the same key → 1 loan. Judged by: receiver counts |
@@ -1423,29 +1433,22 @@ run counts as interrupted.
 Phoenix data and any CSV are git-ignored; everyone who clones the project loads the data and
 trains the model themselves. `samples/` (fictional documents marked SAMPLE) is committed.
 
-## Limitations and responsible use
+## Responsible use
 
-- **Roles are not authenticated.** The loan officer or senior officer role is chosen with the
-  name on page 4; real sign-in is planned, not built.
-- **One worker.** Event claiming is safe for several workers, but SQLite with one writer is the
-  tested setup; several workers at once would need a database server (planned).
-- **Kev is a single local service.** If it stops, every new case is `refer` with
-  `KEV_UNAVAILABLE` and the queue falls back to rule order until it is back.
-
-- **Synthetic data.** The dataset and sample documents are generated; accuracy figures describe
-  this prototype, not real lending.
-- **No true DTI.** There is no existing-debt column, so loan-to-income and payment-to-income stand
-  in for debt-to-income; payment-to-income understates the real burden.
+- **Synthetic data.** The dataset and the sample documents are generated; the accuracy figures
+  describe this prototype on that data.
+- **Debt-to-income.** The dataset has no existing-debt column, so loan-to-income and
+  payment-to-income stand in for debt-to-income; payment-to-income covers the new loan's payment
+  only.
 - **Assumed term.** With no term given, payments assume 36 months, and the assumption is stored
   with each result.
 - **Demographics are never used for decisions.** Gender and age are excluded from the model and
   appear only in the fairness report and the Borrower insights tab. Employment experience and
   credit history length, which track age closely, were removed from the model as well. Other
   features can still carry some age signal; the fairness report checks the outcome by age band.
-- **LLM limits.** The LLM can misread documents (real scans will do worse than the clean
-  samples), miss inconsistencies, or describe correct numbers inaccurately. That is why code
-  validates every extraction and number, the gatekeeper marks uncertain cases, the officer can
-  verify fields against the documents, and the officer decides.
+- **The LLM can misread a document**, so code validates every extraction and number, the
+  gatekeeper marks uncertain cases, the officer can verify fields against the documents, and the
+  officer decides.
 - **The LLM never produces a number and never decides.** Numbers come from extraction, the
   calculator, the rules or the model; recommendations are suggestions.
 - Applicant documents and data go only to the configured school server and the local Kev
@@ -1453,23 +1456,21 @@ trains the model themselves. `samples/` (fictional documents marked SAMPLE) is c
 
 ## Next steps
 
-**Most important remaining limitation:** everything is measured on synthetic data and generated
-documents, with a simulated receiver and a scripted officer. The extraction accuracy, the
-model's AUC, Kev's agreement with Qwen and the timings say nothing yet about real applicants,
-real scanned paperwork, real core banking systems or real officers' review times.
-
 Next implementation priorities, in order:
-1. **Kev's explanation for approve and refer:** list the top risk drivers and protective factors
+1. **Validation on real data:** real applicants, real scanned documents, real core banking
+   systems and measured officer review times, to measure the extraction accuracy, the model's
+   AUC, Kev's agreement with Qwen and the timings outside the generated samples.
+2. **Kev's explanation for approve and refer:** list the top risk drivers and protective factors
    in every Kev explanation, not only under "Principal reasons if the decision is adverse", then
    rate Kev's 20 explanations again. Reason: in the panel rating (Evaluation), 9 of Kev's 20
    explanations named no driver at all (all 7 approves, the 1 refer and 1 deny), and Kev's
    usefulness was 3.29 on approve and 2.67 on refer against 4.53 on deny.
-2. Review the cases where Kev and Qwen disagree (6 of 20 in Part K), and watch the sampled shadow
+3. Review the cases where Kev and Qwen disagree (6 of 20 in Part K), and watch the sampled shadow
    mode's agreement rate on the Operations page.
-3. Harder documents: real scans, other layouts and borderline income gaps (10 to 20%), to test
+4. Harder documents: real scans, other layouts and borderline income gaps (10 to 20%), to test
    the parser and the vision fallback beyond the 25 generated samples.
-4. A database server when several workers run at once (event claiming is already safe for it).
-5. Replace the substitute ratios with true debt-to-income once existing-debt data is available
+5. A database server when several workers run at once (event claiming is already safe for it).
+6. Replace the substitute ratios with true debt-to-income once existing-debt data is available
    (for example from a credit bureau connection), and validate the model on real loan outcomes.
 
 **Governance** (next steps; nothing below is built yet):
@@ -1482,28 +1483,6 @@ Next implementation priorities, in order:
 - **Escalation policy for low-confidence recommendations:** decide whether overruling a Kev
   recommendation below the 0.7 confidence line should escalate, and report the escalation rate on
   the Operations page.
-
-## AI-use disclosure (draft)
-
-*Draft for the team to complete and correct.*
-
-- **Specifications:** the build specifications for each phase were written by the team and
-  developed with Claude.
-- **Code and tests:** Claude Code wrote the code, the tests and this documentation from those
-  specifications, part by part, running each part's test before moving on.
-- **The models inside the system:** Kev 4B (local) makes the official recommendation and orders
-  the review queue by answering fixed, typed questions; `qwen3.5` models on the school server read
-  documents only when the text layer and OCR can't, answer chat questions through read-only
-  tools and `query_data`, and run as the unofficial shadow mode for evaluation. All calls are
-  bounded, logged and checked by code; no model approves, denies or produces a number used in a
-  calculation.
-- **How outputs were verified:** every build step has a test that was run and checked
-  (the results are in `eval/results/`);
-  the Milestone 3 cases run with real worker processes on database copies; extraction was scored
-  against answer keys; `query_data` against reference SQL; diagrams were parsed and charts
-  rendered. The 60 K2 explanations were rated blind by three outside AIs (Evaluation), for which
-  the explanations and case summaries of S01 to S20 were sent to them (design decision records).
-  *(Team: add your own manual checks.)*
 
 ## Decisions to revisit from Milestone 1
 

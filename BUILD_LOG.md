@@ -948,6 +948,66 @@ rows found. The real `receiver.db` holds 1 `faults` row and no request.
   `eval/results/**/case_summaries/` so the summaries are not).
 - Problems: none.
 
+## Final cleanup
+
+### Final cleanup — ✅ Done
+- Test:
+  - Shadow after review (database copy, Kev real, Qwen answer simulated): S10, S06 and S20 each
+    reached `in_review` in about 6 s with no Qwen call made, each with a pending
+    `shadow_decision` event. An officer approved S06 first. The worker then ran the three shadow
+    calls: S10 (Kev approve, simulated refer) went `in_review -> escalated` (`shadow_disagrees`,
+    logged) with `MODES_DISAGREE:kev=approve,qwen=refer` on the official record; S06 kept its
+    path (`completed`), with the disagreement on the shadow record only and an audit row "modes
+    disagree: recorded on the shadow record only"; S20 (both deny) stayed `in_review`. With
+    `SHADOW_MODE=sample` and every 10, id 4 queued no shadow event.
+  - `eval/run_m3_cases.py` with Kev: 9 of 9 (scratch `--out`; `m3_cases.md`, `.json` and the
+    `docs/` images unchanged). `eval/run_cases.py`: 6 of 6. All 7 pages render. All 5 Mermaid
+    diagrams render (after fixing two `;` in the new sequence-diagram text, which Mermaid reads
+    as a statement break).
+  - The real `loans.db` is unchanged by this work (row counts identical before and after).
+- Changes:
+  - Code (step 3): `workflow.py` (the decision step runs Kev only; the gatekeeper always hands
+    the case to `in_review`; then, for a shadowed case, `queue_shadow` records a
+    `shadow_decision` event, one per case and snapshot; new `shadow_decision()` runs the other
+    mode, stores the unofficial record, and on a disagreement escalates a case still
+    `in_review` or records it on the shadow record only); `worker.py` (`handle_shadow_decision`,
+    run in the case's run id); `events.py` (event type `shadow_decision`); `state_machine.py`
+    (new `in_review -> escalated` on `shadow_disagrees`; `processing -> escalated` on
+    `workflow_escalated` removed, as nothing raises it any more).
+  - README: "Limitations and responsible use" renamed "Responsible use"; the roles, one-worker
+    and Kev bullets removed, their facts moved to "Architecture" as design; "LLM limits",
+    "No true DTI" and the data bullets reworded as neutral facts; "Next steps" starts with
+    "Validation on real data"; the sampled shadow test described as tested with a simulated Qwen
+    answer, with the real-model escalation on S01; the workflow diagram, branch table, steps
+    table, state diagram, state table and sequence diagram show the shadow after review; the
+    Milestone 3 Qwen run and `m3_cases_qwen` removed; the AI-use disclosure removed; a
+    `CLAUDE2.md` mention in the model comparison replaced; "Limitations" in "Test data" renamed
+    "Scope of the samples"; the Q18 wording.
+  - `docs/production.md`: the shadow mode adds no processing time; the cost-saving table and the
+    latency targets say so, with the measured cost-run figures labeled as the earlier ordering.
+  - `eval/results/2026-11-04/explanation_ratings.md`, `compare_m3.md`: references to the
+    additions file removed.
+  - Deleted: `eval/results/2026-11-04/m3_cases_qwen.md` and `m3_cases_qwen.json` (the same run),
+    `PHASE3_ADDITIONS.md`.
+- README sections changed: "Workflow", "Application states", "Decision modes", "Operations
+  page", "Architecture", "Evaluation", "Production design and cost", "Responsible use", "Next
+  steps"; "AI-use disclosure" removed.
+- Decisions:
+  - `CLAUDE.md` was to move to `docs/archive/CLAUDE.md`, but that path already held a different
+    file (the Phase 1 spec, 22,209 bytes, 2026-10-11), and `docs/archive/` is git-ignored, so
+    overwriting it would have lost it. The Phase 3 spec went to `docs/archive/CLAUDE4.md`,
+    following the archive's numbering (`CLAUDE2.md`, `CLAUDE3.md`).
+  - The shadow runs as a worker event rather than inside the workflow run, so the case is in the
+    queue first and the call is idempotent (event id from the case and snapshot hash). "Already
+    decided" is any state other than `in_review`, including a case already escalated.
+  - The S01 real-model escalation was measured with the earlier ordering (`processing ->
+    escalated`); the README says so rather than rerunning it on the slow server.
+  - "Scripted officer" stays where it describes how a test measured something.
+- Problems: the two Mermaid parse errors above. Also found: the real `loans.db` now has 9
+  `audit_log` rows, not 6: rows 7 to 9 (2026-11-05 01:04 to 01:05 UTC, before this cleanup
+  started) are "worker started", "dashboard started" and one chat question, from the services
+  being used on the real file. Left as they are.
+
 ## Phase 3 summary
 
 | Part | Step | Status | Note |
@@ -986,6 +1046,7 @@ rows found. The real `receiver.db` holds 1 `faults` row and no request.
 | + | 8 A-tools failures | ✅ Done | All 4: the unsupported number 0.5 (the prompt's threshold) |
 | + | 9, 9b, 10 README | ✅ Done | Wording, governance next steps, 4 decision records |
 | + | 11 Final checks | ✅ Done | M3 with Kev 9 of 9; run_cases 6 of 6; pages and diagrams render; no new real rows |
+| Final | Final cleanup | ✅ Done | Shadow after review (tested); README reworded; Qwen M3 run removed; M3 9 of 9; run_cases 6 of 6 |
 
 No required Milestone 3 test (Part F) is failing.
 
@@ -993,16 +1054,16 @@ In the Phase 3 additions, item 2 failed (stopped by the user because Qwen was to
 
 ## Waiting for the user
 
-1. **Item 2 (clean Qwen run of the Milestone 3 cases) was stopped** at your request: Qwen averaged
-   421 s per decision call (2 of 5 answered, in 174 s and 129 s; 3 got no answer within 600 s).
-   Kev is the only accepted mode again. `m3_cases_qwen.md` is still the old run from before
-   Part H. Decide whether to rerun it on a day the school server is fast, or drop it.
-2. **The real `loans.db` has 6 `audit_log` rows, not 3:** rows 2 to 4 are the "debug vision" test
-   rows from Part N; rows 5 and 6 are "worker started" and "dashboard started" (2026-11-04
-   10:23 UTC), from a start of the services against the real file. Options as before: leave them,
-   restore the pre-migration backup, or delete them (needs the append-only trigger lifted).
-3. **Sampled shadow mode was tested with a stubbed Qwen answer** (item 6); the real-model
-   escalation is item 1. With the server this slow, a shadowed case adds minutes, not 42 s.
+1. **The real `loans.db` has 9 `audit_log` rows:** rows 2 to 4 are the "debug vision" test rows
+   from Part N; rows 5 to 8 are worker and dashboard starts (2026-11-04 10:23 and 2026-11-05
+   01:04 UTC) and row 9 a chat question (01:05 UTC), from the services being used on the real
+   file. Options: leave them, restore the pre-migration backup, or delete them (needs the
+   append-only trigger lifted).
+2. **`CLAUDE.md` was archived as `docs/archive/CLAUDE4.md`**, because `docs/archive/CLAUDE.md`
+   already holds the Phase 1 spec. Rename them if you prefer another layout.
+3. **The shadow call now runs after the case is in review**; its real-model escalation was
+   measured once, on S01, with the earlier ordering. A rerun with the real model on a fast
+   server day would show `in_review -> escalated` directly.
 4. **The number check matches values, not meaning** (item 8): four A-tools explanations citing
    "0.5" passed because an unrelated value rounds to 0.5. Decide whether to put the policy
    thresholds into the snapshot (it changes every snapshot hash) or leave it as reported.
@@ -1011,5 +1072,5 @@ In the Phase 3 additions, item 2 failed (stopped by the user because Qwen was to
 6. Repository changes to confirm: `.gitignore` (rater CSVs committed, `case_summaries/`
    ignored); `.env` and `.env.example` now `SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`;
    Playwright installed in the venv (pip) for the screenshot and the diagram check, not in
-   `requirements.txt`. `CLAUDE.md` and `PHASE3_ADDITIONS.md` left untracked.
+   `requirements.txt`. `PHASE3_ADDITIONS.md` deleted.
 7. Still open from before: the legal wording of the adverse action notice template.

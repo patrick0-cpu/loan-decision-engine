@@ -327,6 +327,22 @@ def handle_approval_expired(engine, ev: Event) -> int:
         return app.id
 
 
+def handle_shadow_decision(engine, ev: Event) -> int:
+    """The shadow decision mode, after the case is in review (workflow.shadow_decision)."""
+    from db import run_context
+    from workflow import shadow_decision
+    with Session(engine) as s:
+        app = _app(s, ev)
+        app_id, run_id = app.id, app.current_run_id
+    ok, model = _llm_model()
+    with run_context(run_id):  # the rows belong to the case's run
+        outcome = shadow_decision(app_id, ev.payload["snapshot_hash"], engine=engine, model=model,
+                                  use_llm=ok)
+    if outcome.startswith("skipped: snapshot"):
+        raise Rejected(outcome)
+    return app_id
+
+
 HANDLERS = {
     "application_submitted": handle_application_submitted,
     "review_decision": handle_review_decision,
@@ -341,6 +357,7 @@ HANDLERS = {
     "review_deadline": handle_review_deadline,
     "approval_expired": handle_approval_expired,
     "receiver_confirmation": lambda engine, ev: ev.application_id,  # recorded for the timeline
+    "shadow_decision": handle_shadow_decision,
 }
 
 
