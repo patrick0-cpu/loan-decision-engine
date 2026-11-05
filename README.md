@@ -1484,9 +1484,7 @@ Next implementation priorities, in order:
   recommendation below the 0.7 confidence line should escalate, and report the escalation rate on
   the Operations page.
 
-## Decisions to revisit from Milestone 1
 
-*To be completed by the team.*
 
 ## Project status
 
