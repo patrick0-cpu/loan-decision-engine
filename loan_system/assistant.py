@@ -55,6 +55,9 @@ FLAG_MEANINGS = {
     "DOCUMENT_UNREADABLE": "warning (document check): the document is cut off, blurry or missing a page, "
                            "and some fields need review",
     "DOCUMENT_CHECK_DISAGREES": "warning (document check): d1 and code disagree about a document",
+    "UNTRUSTED_CONTENT": "critical (content guard): text in a document or the form looks like an "
+                         "instruction, is hidden, uses invisible characters or is too long; removed "
+                         "from model inputs",
     "pattern flags": "warning: an inconsistency found by the LLM pattern review, kept only if "
                      "the document fields it cites exist",
 }
@@ -167,21 +170,28 @@ class Answer:
 
 
 def ask(question: str, history: list[dict], *, engine, scorer,
-        context_app_id: Optional[int] = None, model: Optional[str] = None) -> Answer:
+        context_app_id: Optional[int] = None, model: Optional[str] = None,
+        role: Optional[str] = None) -> Answer:
     """One chat question, inside an AGENT span when tracing is on."""
     from loan_system import tracing
     with tracing.span("assistant", "AGENT", **{"input.value": question,
                                                 "application_id": context_app_id}) as sp:
         a = _ask(question, history, engine=engine, scorer=scorer, context_app_id=context_app_id,
-                 model=model)
+                 model=model, role=role)
         sp.set(**{"output.value": a.text, "tool_calls": [c["tool"] for c in a.tool_calls]})
         return a
 
 
 def _ask(question: str, history: list[dict], *, engine, scorer,
-         context_app_id: Optional[int] = None, model: Optional[str] = None) -> Answer:
-    """Answer one question. history holds earlier {role, content} turns of this browser session."""
+         context_app_id: Optional[int] = None, model: Optional[str] = None,
+         role: Optional[str] = None) -> Answer:
+    """Answer one question. history holds earlier {role, content} turns of this browser session.
+    `role` is the signed-in user's: the one tool that writes a file (create_review) is offered only
+    to roles that may review."""
+    from loan_system import auth
     tools = tool_definitions(context_app_id)
+    if role is not None and not auth.can(role, "review"):
+        tools = [t for t in tools if t["function"]["name"] != "create_review"]
     names = {t["function"]["name"] for t in tools}
     messages = ([{"role": "system", "content": system_prompt(context_app_id, scorer.features)}]
                 + history[-10:] + [{"role": "user", "content": question}])
@@ -216,8 +226,10 @@ def _ask(question: str, history: list[dict], *, engine, scorer,
                     queries.append(result)
                 if name == "create_review" and result.get("path"):
                     reports.append({"path": result["path"], "file": result["file"], "period": result["period"]})
+                # Control 1: a name or description in the database can't instruct the chat model.
+                from loan_system import guard
                 messages.append({"role": "tool", "tool_name": name,
-                                 "content": json.dumps(result, default=str)})
+                                 "content": json.dumps(guard.clean_tool_result(result), default=str)})
             if limit:
                 messages.append({"role": "user", "content": "Tool-call limit reached; "
                                  "answer with what you have."})

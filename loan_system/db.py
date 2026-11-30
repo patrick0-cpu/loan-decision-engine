@@ -268,7 +268,7 @@ class Calculation(Base):
     application: Mapped[Application] = relationship(back_populates="calculations")
 
 
-FLAG_SOURCES = ("rule", "pattern", "consistency", "document")
+FLAG_SOURCES = ("rule", "pattern", "consistency", "document", "guard")
 
 
 class Flag(Base):
@@ -390,6 +390,21 @@ class Event(Base):
     worker_id: Mapped[Optional[str]] = mapped_column(String(40))  # the worker that claimed it
 
 
+class User(Base):
+    """A person who signs in to the dashboard, with the role that says what they may do. Only a
+    salted scrypt hash of the password is stored (rule 29)."""
+    __tablename__ = "users"
+
+    username: Mapped[str] = mapped_column(String(80), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(30))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    salt: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    last_sign_in: Mapped[Optional[datetime]] = mapped_column(UTCDateTime)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
 class StagedApplication(Base):
     """An application set uploaded on page 3's bulk intake, waiting for Start (or started). Staging
     creates no application and no event; rows and files are removed only by "Clear batch"."""
@@ -451,7 +466,7 @@ class Approval(Base):
     application: Mapped[Application] = relationship(back_populates="approvals")
 
 
-OUTBOX_STATUSES = ("pending", "sending", "unconfirmed", "confirmed", "failed", "cancelled")
+OUTBOX_STATUSES = ("pending", "sending", "unconfirmed", "confirmed", "failed", "cancelled", "blocked")
 
 
 class OutboxAction(Base):
@@ -605,7 +620,8 @@ def _update_in_checks(engine: Engine, url: str) -> None:
     satisfies it), the constraint is widened in place with SQLite's documented writable_schema
     procedure: no row is touched, a backup of the file is taken first, and an integrity check
     runs after. Narrowing a constraint on a table that holds data is refused."""
-    wanted = {"applications": ("status", APPLICATION_STATUSES), "flags": ("source", FLAG_SOURCES)}
+    wanted = {"applications": ("status", APPLICATION_STATUSES), "flags": ("source", FLAG_SOURCES),
+              "outbox": ("status", OUTBOX_STATUSES)}
     for table, (column, values) in wanted.items():
         with engine.connect() as conn:
             sql = conn.execute(text("SELECT sql FROM sqlite_master WHERE type='table' AND name=:t"),

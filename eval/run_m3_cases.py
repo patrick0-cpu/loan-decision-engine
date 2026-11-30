@@ -61,6 +61,13 @@ class Env:
 
     def activate(self):
         os.environ.update(self.vars)
+        if not getattr(self, "_users", False):   # the test users, in this copy only (rule 29)
+            self._users = True
+            from loan_system import auth
+            from loan_system.db import get_engine
+            eng = get_engine()
+            auth.ensure_test_users(eng)
+            eng.dispose()
 
     def env(self, **extra):
         return dict(os.environ, **self.vars, **{k: str(v) for k, v in extra.items()})
@@ -175,12 +182,13 @@ def decide(env: Env, app_id: int, decision: str, officer: str, role: str, codes=
     return dup
 
 
-def control(env: Env, etype: str, officer="Ops"):
+def control(env: Env, etype: str, officer="senior.test"):
     env.activate()
     from loan_system import events
     from loan_system.db import get_engine
     engine = get_engine()
-    events.record(engine, events.new_event_id("m3"), etype, "dashboard", {"officer": officer})
+    events.record(engine, events.new_event_id("m3"), etype, "dashboard", {"officer": officer, "user": officer},
+                  actor=f"human:{officer}")
     engine.dispose()
 
 
@@ -251,7 +259,7 @@ def case_approved(env: Env) -> dict:
     env.worker_once()
     a = app_id_for(env, "m3-approved")
     rec = env.q("select recommendation from recommendations where application_id=? and official is not 0", a)
-    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    decide(env, a, "approve", "officer.test", "loan_officer")
     env.worker_once()
     ev = evidence(env, a)
     ok = ev["status"] == "completed" and ev["receiver"]["loans"] == 1 and ev["receiver"]["approval_notices"] == 1
@@ -269,10 +277,10 @@ def case_rejection(env: Env) -> dict:
     drop(env, "S09", "m3-rejection")
     env.worker_once()
     a = app_id_for(env, "m3-rejection")
-    decide(env, a, "deny", "Ann Officer", "loan_officer", codes=["INCOME_MISMATCH", "LOAN_TO_INCOME_HIGH"])
+    decide(env, a, "deny", "officer.test", "loan_officer", codes=["INCOME_MISMATCH", "LOAN_TO_INCOME_HIGH"])
     env.worker_once()
     mid = evidence(env, a)
-    decide(env, a, None, "Ann Officer", "loan_officer", kind="notice")
+    decide(env, a, None, "officer.test", "loan_officer", kind="notice")
     env.worker_once()
     ev = evidence(env, a)
     ok = (mid["status"] == "denied" and mid["receiver"]["adverse_notices"] == 0 and ev["receiver"]["loans"] == 0
@@ -297,7 +305,7 @@ def case_timeout(env: Env) -> dict:
     escalated = evidence(env, a)["status"]
     control(env, "pause_sending")  # hold execution so the approval can expire unexecuted
     env.worker_once(REVIEW_DEADLINE_SECONDS=5)
-    decide(env, a, "approve", "Sam Senior", "senior_officer")
+    decide(env, a, "approve", "senior.test", "senior_officer")
     env.worker_once(REVIEW_DEADLINE_SECONDS=5, APPROVAL_EXPIRY_SECONDS=4)
     time.sleep(6)
     env.worker_once(REVIEW_DEADLINE_SECONDS=5, APPROVAL_EXPIRY_SECONDS=4)
@@ -326,8 +334,8 @@ def case_duplicate(env: Env) -> dict:
     env.worker_once()
     a = app_id_for(env, "m3-duplicate")
     apps = env.q("select count(*) n from applications where source_event_id='m3-duplicate'")[0]["n"]
-    dup1 = decide(env, a, "approve", "Ann Officer", "loan_officer", event_id="m3-duplicate-approval")
-    dup2 = decide(env, a, "approve", "Ann Officer", "loan_officer", event_id="m3-duplicate-approval")
+    dup1 = decide(env, a, "approve", "officer.test", "loan_officer", event_id="m3-duplicate-approval")
+    dup2 = decide(env, a, "approve", "officer.test", "loan_officer", event_id="m3-duplicate-approval")
     env.worker_once()
     ev = evidence(env, a)
     approvals = len({r for r in ev["approvals"]})
@@ -347,7 +355,7 @@ def case_lost_confirmation(env: Env) -> dict:
     env.worker_once()
     a = app_id_for(env, "m3-lost")
     set_faults(env, lose_confirmation_next=1)
-    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    decide(env, a, "approve", "officer.test", "loan_officer")
     w = env.worker_start()
     hit = env.wait(lambda: env.q("select status from outbox where application_id=? and action='book_loan' "
                                  "and status='unconfirmed'", a), timeout=300, every=0.2)
@@ -424,7 +432,7 @@ def case_pending_restart(env: Env) -> dict:
         after = oversight.proposal(app, "approve")
         status_after = app.status
     engine.dispose()
-    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    decide(env, a, "approve", "officer.test", "loan_officer")
     done = env.wait(lambda: env.q("select status from applications where id=? and status='completed'", a),
                     timeout=300)
     env.kill(w, dash)
@@ -479,11 +487,11 @@ def case_second_approval(env: Env) -> dict:
     env.worker_once()
     a = app_id_for(env, "m3-second")
     rec = env.q("select recommendation from recommendations where application_id=? and official is not 0", a)
-    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    decide(env, a, "approve", "officer.test", "loan_officer")
     env.worker_once()
     waiting = evidence(env, a)
     approvals_before = env.q("select role from approvals where application_id=?", a)
-    decide(env, a, "approve", "Sam Senior", "senior_officer")
+    decide(env, a, "approve", "senior.test", "senior_officer")
     env.worker_once()
     ev = evidence(env, a)
     # Waiting for the senior officer: awaiting_second_approval (the amount rule), or escalated when
@@ -511,7 +519,7 @@ def case_kev_stopped(env: Env) -> dict:
                 "and official is not 0", a)
     qwen_calls = env.q("select count(*) n from audit_log where application_id=? and step='decision' "
                        "and actor='model'", a)[0]["n"]
-    decide(env, a, "approve", "Ann Officer", "loan_officer")
+    decide(env, a, "approve", "officer.test", "loan_officer")
     env.worker_once(KEV_BASE_URL="http://localhost:8999")
     ev = evidence(env, a)
     r0 = rec[0] if rec else {}

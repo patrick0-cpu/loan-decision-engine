@@ -328,6 +328,10 @@ class Supervisor:
             sys.path.insert(0, str(ROOT))
             from loan_system.db import get_engine
             self.engine = get_engine()
+            from loan_system import auth   # the administrator, from ADMIN_USERNAME/ADMIN_PASSWORD
+            made = auth.ensure_admin(self.engine)
+            if made:
+                log("run", made)
         return self.engine
 
     def refresh_plan(self) -> None:
@@ -345,6 +349,14 @@ class Supervisor:
         from sqlalchemy.orm import Session
         from loan_system.db import Control, log as audit, utcnow
         engine = self._db()
+        from loan_system import emergency
+        while (ev := events.claim_next(engine, only=emergency.TYPES, worker_id="supervisor")) is not None:
+            with Session(engine) as s:
+                result = emergency.apply(s, ev)
+                s.commit()
+            events.finish(engine, ev.id, "rejected" if result.startswith("refused") else "done",
+                          error=result if result.startswith("refused") else None)
+            log("run", f"{ev.type}: {result}")
         while (ev := events.claim_next(engine, only=events.SUPERVISOR_TYPES, worker_id="supervisor")) is not None:
             who = (ev.payload or {}).get("by") or (ev.payload or {}).get("officer") or ev.source
             with Session(engine) as s:
@@ -422,13 +434,17 @@ class Supervisor:
         active = [w for w in running if w not in stopping]
         # Lowering the limit or pausing never stops a worker mid-application: the extra workers
         # (the newest first) exit after their current application.
-        keep = 0 if self.paused else allowed
+        from sqlalchemy.orm import Session as _S
+        from loan_system import emergency
+        with _S(engine) as s:
+            stopped = emergency.active(s)
+        keep = 0 if (self.paused or stopped) else allowed
         for w in sorted(active, key=lambda x: int(x.split("-")[1]), reverse=True)[:max(0, len(active) - keep)]:
             Path(f"{self.stop_file}-{w}").write_text("stop after the current application")
             log("run", f"{w} will exit after its current application "
-                       f"({'paused' if self.paused else f'limit {allowed}'})")
+                       f"({'emergency stop' if stopped else 'paused' if self.paused else f'limit {allowed}'})")
             active.remove(w)
-        if self.paused:
+        if self.paused or stopped:
             return
         pending = events.pending_count(engine, events.APPLICATION_TYPES)
         busy = self._busy()

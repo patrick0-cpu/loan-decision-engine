@@ -22,21 +22,29 @@ def _plan() -> dict:
     return {**resources.plan(engine()), "live": False}
 
 
-def _record_selected(who_key: str) -> None:
+def _record_selected() -> None:
+    from shared import current_user
     n = st.session_state.get("bulk-workers")
-    who = (st.session_state.get(who_key) or "").strip() or "dashboard"
+    who = current_user()["username"]
     events.record(engine(), events.new_event_id("ui"), "workers_selected", "dashboard",
-                  {"n": int(n), "by": who}, actor=f"human:{who}" if who != "dashboard" else "dashboard")
+                  {"n": int(n), "by": who}, actor=f"human:{who}")
 
 
 def bulk_intake() -> None:
     st.markdown("Upload a **zip**, or several files at once, with one JSON per application in the "
                 "inbox format (`event_id`, the intake form, and which file goes in each document "
                 "slot) plus its documents. Nothing is processed until you press **Start processing**.")
-    who = st.text_input("Your name *", key="bulk-name").strip()
+    from shared import current_user, emergency_state, user_can
+    who = current_user()["username"]   # from the sign-in
+    if not user_can("submit"):
+        st.info("Your role can read the bulk intake but not stage or start applications.")
+    stopped = emergency_state() is not None
+    allowed = user_can("submit") and not stopped
+    if stopped:
+        st.error("The emergency stop is on: Start is disabled until an administrator resumes.")
     files = st.file_uploader("Application sets (zip, JSON and documents)", accept_multiple_files=True,
                              type=["zip", "json", "pdf", "png", "jpg", "jpeg"], key="bulk-files")
-    if files and st.button("Stage the uploaded sets"):
+    if files and user_can("submit") and st.button("Stage the uploaded sets"):
         st.session_state["bulk-batch"] = bulk.stage(engine(), [(f.name, f.getvalue()) for f in files])
         st.rerun()
     batches = bulk.batches(engine())
@@ -66,29 +74,29 @@ def bulk_intake() -> None:
         st.session_state["bulk-workers"] = suggested
     st.number_input(f"Application workers for this run (1 to {limit}, the current limit)",
                     min_value=1, max_value=limit, step=1, key="bulk-workers",
-                    on_change=_record_selected, args=("bulk-name",))
+                    on_change=_record_selected)
     st.caption(f"Suggested: {plan.get('suggested_reason', '')}."
                + ("" if plan.get("live") else " The supervisor isn't running; start it with "
                   "`python run.py` to process the applications."))
     n = int(st.session_state["bulk-workers"])
     c1, c2, c3, c4 = st.columns(4)
     staged = [r for r in table if r["staged_status"] == "staged"]
-    if c1.button("Start processing", type="primary", disabled=not staged):
-        if not who:
-            st.error("Enter your name first.")
+    if c1.button("Start processing", type="primary", disabled=not staged or not allowed):
+        if not allowed:
+            st.error("Not allowed now.")
         else:
             st.session_state["bulk-msg"] = f"{bulk.start(engine(), current, n, who)} application(s) submitted."
             st.rerun()
-    if c2.button("Run again (whole batch)", disabled=not any(r["staged_status"] == "submitted" for r in table)):
-        if not who:
-            st.error("Enter your name first.")
+    if c2.button("Run again (whole batch)", disabled=not allowed or not any(r["staged_status"] == "submitted" for r in table)):
+        if not allowed:
+            st.error("Not allowed now.")
         else:
             st.session_state["bulk-msg"] = f"{bulk.run_again(engine(), current, n, who)} application(s) submitted again."
             st.rerun()
-    if c3.button("Remove staged sets", disabled=not any(r["staged_status"] != "submitted" for r in table)):
+    if c3.button("Remove staged sets", disabled=not user_can("submit") or not any(r["staged_status"] != "submitted" for r in table)):
         bulk.remove_staged(engine(), current)
         st.rerun()
-    if c4.button("Clear batch"):
+    if c4.button("Clear batch", disabled=not user_can("submit")):
         bulk.clear_batch(engine(), current)
         st.session_state.pop("bulk-batch", None)
         st.rerun()
@@ -101,12 +109,12 @@ def bulk_intake() -> None:
         pick = st.selectbox("One application", list(one), key="bulk-one")
         r = one[pick]
         b1, b2, b3 = st.columns(3)
-        if r["staged_status"] != "submitted" and b1.button("Remove this set"):
+        if r["staged_status"] != "submitted" and b1.button("Remove this set", disabled=not user_can("submit")):
             bulk.remove(engine(), r["id"])
             st.rerun()
-        if r["staged_status"] == "submitted" and b2.button("Run this one again"):
-            if not who:
-                st.error("Enter your name first.")
+        if r["staged_status"] == "submitted" and b2.button("Run this one again", disabled=not allowed):
+            if not allowed:
+                st.error("Not allowed now.")
             else:
                 bulk.run_again(engine(), current, n, who, row_ids=[r["id"]])
                 st.rerun()

@@ -43,6 +43,11 @@ def prepare_copy(workdir: Path) -> None:
     os.environ["DATABASE_URL"] = f"sqlite:///{copy.as_posix()}"
     os.environ["UPLOADS_DIR"] = str(workdir / "uploads")
     sys.path.insert(0, str(ROOT))
+    from loan_system import auth  # the scripted officer is a signed-in test user (copy only)
+    from loan_system.db import get_engine
+    eng = get_engine()
+    auth.ensure_test_users(eng)
+    eng.dispose()
 
 
 def load_key() -> list[dict]:
@@ -201,17 +206,17 @@ def run_cases(model: str | None) -> list[dict]:
         r = run_application(form_of(clean), files_for(clean), engine=engine, scorer=scorer,
                             model=model)
         right, total = field_accuracy(engine, r.application_id, clean)
-        officer_approve(engine, r.application_id, "Eval Officer")
+        officer_approve(engine, r.application_id, "officer.test")
         return r.application_id, r.timings, {"metrics": {"field_accuracy": f"{right}/{total}"},
                                              "reached_review": r.status == "in_review"}
 
     def check1(ev, extra):
         ok = (extra["reached_review"] and ev["recommendation"] in ("approve", "refer")
               and ev["passed_validation"] is True and ev["status"] == "approved"
-              and ev["officer_decision"] == [("approved", "Eval Officer")])
+              and ev["officer_decision"] == [("approved", "officer.test")])
         actual = (f"recommendation {ev['recommendation']}, validation "
                   f"{'passed' if ev['passed_validation'] else ev['passed_validation']}, paused at "
-                  f"in_review, then approved by Eval Officer (status {ev['status']})")
+                  f"in_review, then approved by officer.test (status {ev['status']})")
         return ok, actual, (
             "Draft: the full path from intake to an officer's decision works on a clean sample. "
             "It does not show accuracy on real documents (the samples are clean generated PDFs) "

@@ -83,6 +83,9 @@ def main():
         worker()
     # 2. A scripted officer opens each case on page 4 and approves it; the worker executes.
     from streamlit.testing.v1 import AppTest
+    from loan_system import auth
+    from loan_system.db import get_engine as _ge
+    auth.ensure_test_users(_ge())
     con = sqlite3.connect(db)
     ids = [r[0] for r in con.execute("select id from applications where source_event_id like 'cost-%' order by id")]
     con.close()
@@ -90,11 +93,13 @@ def main():
     def approve_on_page4(app_id: int, senior: bool):
         at = AppTest.from_file(str(ROOT / "app" / "pages" / "4_Officer_review_queue.py"), default_timeout=300)
         at.session_state["open_case"] = app_id
+        # signed in as a test user (created in this copy): the role comes from the sign-in
+        at.session_state["user"] = ({"username": "senior.test", "display_name": "Test Senior Officer",
+                                     "role": "senior_officer"} if senior else
+                                    {"username": "officer.test", "display_name": "Test Loan Officer",
+                                     "role": "loan_officer"})
+        at.session_state["last_active"] = __import__("time").time()
         at.run()
-        [w for w in at.text_input if w.label.startswith("Your name")][0].set_value(
-            "Cost Senior" if senior else "Cost Officer").run()
-        if senior:
-            [w for w in at.radio if w.label == "Role"][0].set_value("senior_officer").run()
         radio = [w for w in at.radio if w.label.startswith("Decision")]
         if radio:
             radio[0].set_value("Approve")  # inside the form: no run until the submit click

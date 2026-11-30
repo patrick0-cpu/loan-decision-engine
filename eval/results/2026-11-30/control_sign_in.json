@@ -1,0 +1,123 @@
+{
+ "date": "2026-11-30",
+ "checks": [
+  {
+   "check": "login page: one column, in order",
+   "passed": true,
+   "detail": "elements ['Button', 'TextInput', 'TextInput', 'Button']; first button '\u2205'"
+  },
+  {
+   "check": "visibility button: \u2205 and hidden by default",
+   "passed": true,
+   "detail": "label '\u2205', password field type 1 (1 = password)"
+  },
+  {
+   "check": "visibility button: O after one press, \u2205 again after a second",
+   "passed": true,
+   "detail": "after one press ('O', 0), after two ('\u2205', 1) (type 0 = visible, 1 = hidden)"
+  },
+  {
+   "check": "button symbol at 150 px, fields at 20 px",
+   "passed": true,
+   "detail": "CSS on the page: 150px for the button's label, 20px for both fields"
+  },
+  {
+   "check": "wrong password or user name: one message, never which",
+   "passed": true,
+   "detail": "wrong password: ['user name or password is wrong']; wrong user name: ['user name or password is wrong']"
+  },
+  {
+   "check": "right password signs in",
+   "passed": true,
+   "detail": "session user {'username': 'officer.test', 'display_name': 'Test Loan Officer', 'role': 'loan_officer'}"
+  },
+  {
+   "check": "navigation: Sign out with the name and role",
+   "passed": true,
+   "detail": "sidebar buttons ['Sign out']; text '**Test Loan Officer** \u00b7 Loan officer  \\n`officer.test`'"
+  },
+  {
+   "check": "idle timeout (30 min)",
+   "passed": true,
+   "detail": "after 31 min idle: login page True (['Signed out after 30 minutes without activity.']); after 29 min: still signed in True"
+  },
+  {
+   "check": "role admin: only its controls",
+   "passed": true,
+   "detail": "{'emergency_stop': True, 'users_section': True, 'worker_controls': True, 'interventions': True, 'decision_form': True, 'submit_enabled': True, 'page_errors': [], 'name_or_role_picker': False}"
+  },
+  {
+   "check": "role senior_officer: only its controls",
+   "passed": true,
+   "detail": "{'emergency_stop': True, 'users_section': False, 'worker_controls': False, 'interventions': True, 'decision_form': True, 'submit_enabled': True, 'page_errors': [], 'name_or_role_picker': False}"
+  },
+  {
+   "check": "role loan_officer: only its controls",
+   "passed": true,
+   "detail": "{'emergency_stop': False, 'users_section': False, 'worker_controls': False, 'interventions': False, 'decision_form': True, 'submit_enabled': True, 'page_errors': [], 'name_or_role_picker': False}"
+  },
+  {
+   "check": "role viewer: only its controls",
+   "passed": true,
+   "detail": "{'emergency_stop': False, 'users_section': False, 'worker_controls': False, 'interventions': False, 'decision_form': False, 'submit_enabled': False, 'page_errors': [], 'name_or_role_picker': False}"
+  },
+  {
+   "check": "refused in code: the role table",
+   "passed": true,
+   "detail": "{'admin': ['review', 'submit', 'senior_approve', 'interventions', 'emergency_stop', 'resume', 'worker_controls', 'users', 'chat'], 'senior_officer': ['review', 'submit', 'senior_approve', 'interventions', 'emergency_stop', 'chat'], 'loan_officer': ['review', 'submit', 'chat'], 'viewer': ['chat']}"
+  },
+  {
+   "check": "passwords in no table, log line, audit row or trace",
+   "passed": true,
+   "detail": {
+    "loans.db copy (tables)": 0,
+    "test folder (databases, WAL, MLflow store, logs)": 0,
+    "project logs, results, docs, MLflow": 0,
+    "tracked files (git grep)": 0
+   }
+  }
+ ],
+ "roles": {
+  "admin": {
+   "emergency_stop": true,
+   "users_section": true,
+   "worker_controls": true,
+   "interventions": true,
+   "decision_form": true,
+   "submit_enabled": true,
+   "page_errors": [],
+   "name_or_role_picker": false
+  },
+  "senior.test": {
+   "emergency_stop": true,
+   "users_section": false,
+   "worker_controls": false,
+   "interventions": true,
+   "decision_form": true,
+   "submit_enabled": true,
+   "page_errors": [],
+   "name_or_role_picker": false
+  },
+  "officer.test": {
+   "emergency_stop": false,
+   "users_section": false,
+   "worker_controls": false,
+   "interventions": false,
+   "decision_form": true,
+   "submit_enabled": true,
+   "page_errors": [],
+   "name_or_role_picker": false
+  },
+  "viewer.test": {
+   "emergency_stop": false,
+   "users_section": false,
+   "worker_controls": false,
+   "interventions": false,
+   "decision_form": false,
+   "submit_enabled": false,
+   "page_errors": [],
+   "name_or_role_picker": false
+  }
+ },
+ "passed": true
+}

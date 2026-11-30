@@ -41,9 +41,14 @@ def index_of(values, column):
 
 
 
+from shared import emergency_state, user_can  # noqa: E402
+
+# The form follows the role table and the emergency stop (hidden or disabled, and refused below).
+can_submit = user_can("submit") and emergency_state() is None
+
 tab_one, tab_bulk = st.tabs(["One application", "Bulk intake"])
 with tab_bulk:  # rendered first, so the form tab's st.stop() calls never hide it
-    from bulk_tab import bulk_intake
+    from shared import bulk_intake
     bulk_intake()
 
 
@@ -116,7 +121,8 @@ with tab_one:
         d1, d2 = st.columns(2)
         pay_stub = d1.file_uploader("Pay stub *", type=["pdf", "png", "jpg", "jpeg"])
         bank_statement = d2.file_uploader("Bank statement *", type=["pdf", "png", "jpg", "jpeg"])
-        submitted = st.form_submit_button("Submit the application", type="primary")
+        submitted = st.form_submit_button("Submit the application", type="primary",
+                                          disabled=not can_submit)
 
     ok, model_name = llm_status()
     if ok:
@@ -125,6 +131,12 @@ with tab_one:
         st.warning("The LLM server is unavailable. Applications are still saved with calculations, "
                    "rule checks and the risk score, and marked LLM_UNAVAILABLE for review.", icon="⚠️")
 
+    if not can_submit:
+        st.info("Submitting is disabled: " + ("the emergency stop is on." if emergency_state()
+                                              else "your role can read but not submit applications."))
+    if submitted and not can_submit:
+        st.error("Not allowed now.")
+        submitted = False
     if submitted:
         form = dict(full_name=(full_name or "").strip(), person_income=person_income,
                     person_education=person_education,
@@ -150,7 +162,9 @@ with tab_one:
                     documents[doc_type] = str(path)
             events.record(engine(), event_id, "application_submitted", "dashboard",
                           {"form": form, "documents": documents,
-                           "applicant_id": existing[0] if existing else None})
+                           "applicant_id": existing[0] if existing else None,
+                           "submitted_by": st.session_state["user"]["username"]},
+                          actor=f"human:{st.session_state['user']['username']}")
             st.session_state["submitted_event_id"] = event_id
             st.session_state.pop("scored_app_id", None)
 

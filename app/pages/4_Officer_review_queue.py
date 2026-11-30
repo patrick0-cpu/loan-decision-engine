@@ -2,12 +2,13 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.orm import Session
 
-from shared import (CONTEXT_KEY, engine, format_probability, page_layout, show_application,
-                    show_oversight)
+from shared import (CONTEXT_KEY, current_user, engine, format_probability, page_layout,
+                    show_application, show_oversight, user_can)
 
 st.set_page_config(page_title="Officer review queue", page_icon="👤", layout="wide")
 page_layout()
 
+from loan_system import auth  # noqa: E402
 from loan_system import events  # noqa: E402
 from loan_system import oversight  # noqa: E402
 from loan_system import queue_priority  # noqa: E402
@@ -26,17 +27,23 @@ st.caption("Decisions, approvals and interventions are recorded here as events; 
 if message := st.session_state.pop("review_message", None):
     st.success(message, icon="✅")
 
-c1, c2 = st.columns([2, 1])
-officer = c1.text_input("Your name *", key="officer-name").strip()
-role = c2.radio("Role", list(oversight.ROLES), format_func=oversight.ROLE_LABELS.get,
-                horizontal=True, key="officer-role")
-st.caption("Roles are chosen here with your name. Real sign-in and authentication are planned, "
-           "not built.")
+from loan_system import auth  # noqa: E402
+
+me = current_user()
+officer, role = me["username"], me["role"]   # from the sign-in (rule 28), never typed here
+can_review, can_senior = user_can("review"), user_can("senior_approve")
+st.caption(f"Signed in as **{me['display_name']}** (`{officer}`, {auth.ROLE_LABELS[role]}). Decisions "
+           "and approvals are recorded with this user; the worker checks the role again before "
+           "anything is sent.")
 
 
-def record(type_: str, payload: dict, app_id=None, message: str = "") -> None:
+def record(type_: str, payload: dict, app_id=None, message: str = "", need: str = "review") -> None:
+    if not user_can(need):   # refused in code, not only hidden
+        st.error(f"Not allowed for your role ({auth.ROLE_LABELS[role]}).")
+        return
+    payload = dict(payload, user=officer, officer=officer, role=role)
     events.record(engine(), events.new_event_id("ui"), type_, "dashboard", payload,
-                  application_id=app_id, actor=f"human:{officer}" if officer else "dashboard")
+                  application_id=app_id, actor=f"human:{officer}")
     st.session_state["review_message"] = (message or f"Recorded: {type_.replace('_', ' ')}.") + \
         " The worker applies it on its next cycle."
     st.rerun()
@@ -57,18 +64,10 @@ if stuck:
     options = {f"#{i}: {n} (stopped at {step})": i for i, n, step, _ in stuck}
     picked = options[st.selectbox("Interrupted run", list(options))]
     b1, b2 = st.columns(2)
-    if b1.button("Resume", type="primary"):
-        if not officer:
-            st.error("Enter your name first.")
-        else:
-            record("resume_run", {"application_id": picked, "officer": officer}, picked,
-                   f"Resume of #{picked} recorded.")
-    if b2.button("Mark as stopped"):
-        if not officer:
-            st.error("Enter your name first.")
-        else:
-            record("mark_stopped", {"application_id": picked, "officer": officer}, picked,
-                   f"Stop of #{picked} recorded.")
+    if can_review and b1.button("Resume", type="primary"):
+        record("resume_run", {"application_id": picked}, picked, f"Resume of #{picked} recorded.")
+    if can_review and b2.button("Mark as stopped"):
+        record("mark_stopped", {"application_id": picked}, picked, f"Stop of #{picked} recorded.")
     st.divider()
 
 # ------------------------------------------------------------------ the queue
@@ -80,7 +79,7 @@ with Session(engine()) as s:
         rows.append({
             "Application": i.app.id, "Applicant": i.app.applicant.full_name,
             "Tier": queue_priority.TIERS[i.tier], "Why": i.tier_reason,
-            "Action needed": i.action_needed, "Role": oversight.ROLE_LABELS[i.role],
+            "Action needed": i.action_needed, "Role": auth.ROLE_LABELS.get(i.role, i.role),
             "State": i.app.status, "Loan amount": i.app.loan_amount,
             "Recommendation": REC_LABELS.get(rec.recommendation, "") if rec else "",
             "Default probability": format_probability(score.default_probability) if score else "",
@@ -121,8 +120,7 @@ with Session(engine()) as s:
     if st.session_state.get(CONTEXT_KEY) != selected_id:
         st.session_state[CONTEXT_KEY] = selected_id  # the assistant answers about this one
         # When the case was opened, so review time can be measured (opened -> decision).
-        log(s, "review", f"human:{officer}" if officer else "dashboard", "opened case",
-            selected_id, role=role)
+        log(s, "review", f"human:{officer}", "opened case", selected_id, role=role)
         s.commit()
         st.rerun()
     app = s.get(Application, selected_id)
@@ -154,7 +152,7 @@ with Session(engine()) as s:
                            + ("  ✅ verified" if f.verified_by_human else ""))] = (f.id, f.field_value)
 
 # ------------------------------------------------------------------ verification and re-run
-if field_options and status in ("in_review", "escalated", "expired", "failed"):
+if can_review and field_options and status in ("in_review", "escalated", "expired", "failed"):
     st.divider()
     st.subheader("Verify extracted fields")
     st.caption("Check a value against the document, then confirm it or enter the correct value. "
@@ -164,9 +162,7 @@ if field_options and status in ("in_review", "escalated", "expired", "failed"):
         corrected = st.text_input("Correct value (leave blank to confirm the value as extracted)")
         verify = st.form_submit_button("Confirm or correct field")
     if verify:
-        if not officer:
-            st.error("Enter your name to verify a field.")
-        else:
+        if user_can("review"):
             field_id, old_value = field_options[picked]
             new_value = corrected.strip() or old_value
             with Session(engine()) as s:
@@ -184,44 +180,37 @@ if field_options and status in ("in_review", "escalated", "expired", "failed"):
             st.session_state["review_message"] = f"Field {name} recorded by {officer}."
             st.rerun()
     if any_verified and st.button("Re-run checks"):
-        if not officer:
-            st.error("Enter your name to re-run the checks.")
-        else:
-            record("rerun_checks", {"application_id": selected_id, "officer": officer},
-                   selected_id, f"Re-run of #{selected_id} recorded.")
+        record("rerun_checks", {"application_id": selected_id}, selected_id,
+               f"Re-run of #{selected_id} recorded.")
 
 # ------------------------------------------------------------------ the decision
 st.divider()
-if status == "denied":
+if not can_review:
+    st.info(f"Your role ({auth.ROLE_LABELS[role]}) can read cases but not decide or approve.")
+elif status == "denied":
     st.subheader("Approve the adverse action notice")
     st.caption("The case was denied. The notice above (with the principal reasons) is sent only "
                "after its own approval.")
     if st.button("Approve and send the adverse action notice", type="primary"):
-        if not officer:
-            st.error("Enter your name first.")
-        else:
-            record("notice_approval", {"application_id": selected_id, "officer": officer,
-                                       "role": role, "content_hash": notice_hash}, selected_id,
-                   f"Notice approval for #{selected_id} recorded.")
+        record("notice_approval", {"application_id": selected_id, "content_hash": notice_hash},
+               selected_id, f"Notice approval for #{selected_id} recorded.")
 elif status == "failed":
     st.subheader("Failed external actions")
     if failed_actions:
         st.caption("Retry sends the action again with the same idempotency key, so it can't "
                    "happen twice. The approval is checked again before sending.")
         for action_id, action, key in failed_actions:
-            if st.button(f"Retry {action} ({key})", key=f"retry-{action_id}"):
-                if not officer:
-                    st.error("Enter your name first.")
-                else:
-                    record("retry_action", {"action_id": action_id, "officer": officer},
-                           selected_id, "Retry recorded.")
+            if can_senior and st.button(f"Retry {action} ({key})", key=f"retry-{action_id}"):
+                record("retry_action", {"action_id": action_id}, selected_id, "Retry recorded.",
+                       need="interventions")
     else:
         st.info("This run failed before a recommendation was ready. Re-run the checks above.")
 else:
     st.subheader("Officer decision")
-    if status in ("escalated", "awaiting_second_approval") and role != "senior_officer":
-        st.warning("This case needs a senior officer. Choose the senior officer role to decide.",
-                   icon="👥")
+    needs_senior = status in ("escalated", "awaiting_second_approval")
+    if needs_senior and not can_senior:
+        st.warning("This case needs a senior officer: sign in as a senior officer to decide.", icon="👥")
+        st.stop()
     with st.form(f"decision-{selected_id}", clear_on_submit=False):
         choice = st.radio("Decision *", list(DECISIONS), horizontal=True, index=None)
         reason_codes = st.multiselect("Reason codes (at least one required to deny)", reason_options)
@@ -229,8 +218,6 @@ else:
         submitted = st.form_submit_button("Record decision", type="primary")
     if submitted:
         errors = []
-        if not officer:
-            errors.append("Enter your name.")
         if choice is None:
             errors.append("Choose a decision.")
         if choice == "Deny" and not reason_codes:
@@ -239,8 +226,9 @@ else:
             st.error(e)
         if not errors:
             record("review_decision", {
-                "application_id": selected_id, "decision": DECISIONS[choice], "officer": officer,
-                "role": role, "reason_codes": reason_codes, "notes": notes.strip() or None,
+                "application_id": selected_id, "decision": DECISIONS[choice],
+                "reason_codes": reason_codes, "notes": notes.strip() or None,
                 "content_hash": approve_hash if DECISIONS[choice] == "approve" else None,
                 "snapshot_hash": snapshot_hash}, selected_id,
-                f"Decision ({choice.lower()}) for #{selected_id} recorded by {officer}.")
+                f"Decision ({choice.lower()}) for #{selected_id} recorded by {officer}.",
+                need="senior_approve" if needs_senior else "review")

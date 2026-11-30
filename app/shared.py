@@ -1,10 +1,13 @@
 """Helpers shared by the dashboard pages: cached resources, labels, charts, and the application view."""
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT / "app") not in sys.path:   # bulk_tab and other app modules, from any page
+    sys.path.insert(0, str(ROOT / "app"))
 
 from typing import Optional
 
@@ -261,6 +264,17 @@ def pair_heatmap(shape: dict) -> go.Figure:
 
 def show_flag(flag):
     evidence = dict(flag.evidence)
+    if flag.code == "UNTRUSTED_CONTENT":
+        # The quoted evidence is shown as plain text (st.text / st.code), never as markdown or HTML.
+        st.error(f"**CRITICAL: UNTRUSTED_CONTENT** in the {evidence.get('document', '?').replace('_', ' ')} "
+                 f"({', '.join(evidence.get('kinds') or [])}). The text was kept out of every model input"
+                 + (f"; fields removed: {', '.join(evidence['fields_removed'])}" if evidence.get("fields_removed") else "")
+                 + ".", icon="🛑")
+        for h in evidence.get("hits") or []:
+            st.text(f"page {h.get('page') or '-'} · {h.get('kind')} · {h.get('detail') or ''}"
+                    + (f" · from {h['source']}" if h.get("source") else ""))
+            st.code(h.get("excerpt") or "", language=None)
+        return
     if flag.source == "pattern":
         cited = "; ".join(f"{c['document']} · {c['field']} = {c['value']}"
                           for c in evidence.get("cited", []))
@@ -351,6 +365,10 @@ def applicable_rule(flag) -> str:
                                "missing a page, and fields still need review after extraction.",
         "DOCUMENT_CHECK_DISAGREES": "d1 and code disagree about a document; the officer checks it "
                                     "(both findings are shown). Never a rejection.",
+        "UNTRUSTED_CONTENT": "Text in a document or the form looks like an instruction to the system, is "
+                             "hidden (white, tiny, off the page or the colour of its background), uses "
+                             "invisible characters, or is too long. It was kept out of every model input; "
+                             "check the quoted evidence against the document.",
     }
     if flag.code in texts:
         return texts[flag.code]
@@ -669,17 +687,200 @@ CHIP_COLORS = ["#4FC3F7", "#81C784", "#FFB74D", "#F06292", "#BA68C8", "#4DD0E1",
                "#FFD54F", "#E57373", "#9575CD", "#4DB6AC", "#FF8A65", "#90A4AE", "#DCE775"]
 
 
+# ----------------------------------------------------------------------------- sign-in
+
+LOGIN_CSS = """
+<style>
+div.st-key-pw-eye button { padding: 0 !important; min-height: 0 !important; line-height: 1 !important; }
+div.st-key-pw-eye button p { font-size: 150px !important; line-height: 1 !important; }
+div.st-key-login-user input, div.st-key-login-pw input { font-size: 20px !important; }
+div.st-key-login-user label p, div.st-key-login-pw label p { font-size: 20px !important; }
+div.st-key-login-pw button { display: none !important; }  /* the one visibility control is the ∅/O button */
+</style>
+"""
+WRONG = "user name or password is wrong"
+
+
+def bulk_intake() -> None:
+    """The bulk intake tab (app/bulk_tab.py), imported when it is drawn."""
+    if str(ROOT / "app") not in sys.path:
+        sys.path.insert(0, str(ROOT / "app"))
+    from bulk_tab import bulk_intake as _bulk
+    _bulk()
+
+
+def current_user() -> Optional[dict]:
+    """The signed-in user: {username, display_name, role}, or None."""
+    return st.session_state.get("user")
+
+
+def user_can(action: str) -> bool:
+    from loan_system import auth
+    u = current_user()
+    return bool(u) and auth.can(u["role"], action)
+
+
+def require(action: str) -> dict:
+    """Refuse in code a control the signed-in role can't use (the page also hides it)."""
+    u = current_user()
+    if not user_can(action):
+        from loan_system import auth
+        st.error(f"Not allowed for your role ({auth.ROLE_LABELS.get((u or {}).get('role'), 'not signed in')}).")
+        st.stop()
+    return u
+
+
+def _idle_minutes() -> float:
+    try:
+        from loan_system import settings
+        return float(settings.get("SESSION_IDLE_MINUTES") or 30)
+    except ValueError:
+        return 30.0
+
+
+def sign_out(reason: str = "") -> None:
+    from loan_system.db import log
+    u = current_user()
+    if u:
+        from sqlalchemy.orm import Session as _S
+        with _S(engine()) as s:
+            log(s, "users", f"human:{u['username']}", "signed out", None, username=u["username"],
+                reason=reason or "signed out")
+            s.commit()
+    for k in ("user", "last_active"):
+        st.session_state.pop(k, None)
+    if reason:
+        st.session_state["login_notice"] = reason
+
+
+def login_page() -> None:
+    """One column, in order: the password visibility button (∅ hidden, O visible), the user
+    name, the password, the sign-in button."""
+    from sqlalchemy.orm import Session as _S
+    from loan_system import auth
+    auth.ensure_admin(engine())
+    st.markdown(LOGIN_CSS, unsafe_allow_html=True)
+    _, col, _ = st.columns([1, 1.2, 1])
+    with col:
+        if notice := st.session_state.pop("login_notice", None):
+            st.info(notice)
+        visible = st.session_state.get("pw_visible", False)
+        if st.button("O" if visible else "∅", type="tertiary", key="pw-eye",
+                     help="Show or hide the password"):
+            st.session_state["pw_visible"] = not visible
+            st.rerun()
+        name = st.text_input("User name", key="login-user")
+        password = st.text_input("Password", key="login-pw", type="default" if visible else "password")
+        if st.button("Sign in", type="primary", key="login-go"):
+            with _S(engine()) as s:
+                u = auth.sign_in(s, name, password)
+                if u is None:
+                    st.error(WRONG)
+                else:
+                    st.session_state["user"] = {"username": u.username, "display_name": u.display_name,
+                                                "role": u.role}
+                    st.session_state["last_active"] = time.time()
+                    st.session_state.pop("login-pw", None)
+                    st.rerun()
+
+
+def require_login() -> dict:
+    """Every page requires a signed-in user; the login page shows until then. A session ends after
+    SESSION_IDLE_MINUTES without activity."""
+    u = current_user()
+    now = time.time()
+    if u and now - st.session_state.get("last_active", now) > _idle_minutes() * 60:
+        sign_out(f"Signed out after {_idle_minutes():g} minutes without activity.")
+        u = None
+    if not u:
+        login_page()
+        st.stop()
+    # The role can change (or the user be deactivated) while signed in: read it again.
+    from sqlalchemy.orm import Session as _S
+    from loan_system import auth
+    with _S(engine()) as s:
+        row = auth.get(s, u["username"])
+        if row is None or not row.active:
+            sign_out("Your account is no longer active.")
+            login_page()
+            st.stop()
+        u["role"], u["display_name"] = row.role, row.display_name
+    st.session_state["last_active"] = now
+    return u
+
+
+def emergency_state() -> Optional[dict]:
+    from sqlalchemy.orm import Session as _S
+    from loan_system import emergency
+    with _S(engine()) as s:
+        return emergency.state(s)
+
+
+def sidebar_user(u: dict) -> None:
+    from loan_system import auth
+    with st.sidebar:
+        st.markdown(f"**{u['display_name']}** · {auth.ROLE_LABELS.get(u['role'], u['role'])}  \n"
+                    f"`{u['username']}`")
+        if st.button("Sign out", key="nav-sign-out"):
+            sign_out()
+            st.rerun()
+        if auth.can(u["role"], "emergency_stop") and not emergency_state():
+            st.markdown("<style>div.st-key-nav-estop button{background:#c62828 !important;color:#fff !important;"
+                        "border-color:#c62828 !important}</style>", unsafe_allow_html=True)
+            if st.button("Emergency stop", key="nav-estop", type="primary"):
+                record_emergency_stop(u)
+
+
+def record_emergency_stop(u: dict) -> None:
+    from loan_system import auth, emergency
+    if not auth.can(u["role"], "emergency_stop"):
+        st.error("Not allowed for your role.")
+        return
+    emergency.record_stop(engine(), u["username"], u["role"], source="dashboard")
+    st.session_state["estop_message"] = "Emergency stop recorded; the supervisor and the worker apply it at once."
+    st.rerun()
+
+
+def emergency_banner() -> None:
+    e = emergency_state()
+    if e:
+        st.markdown(f"<div style='background:#c62828;color:#fff;padding:.6rem 1rem;border-radius:6px;"
+                    f"font-weight:600;margin-bottom:.6rem'>EMERGENCY STOP: no external action is sent and no "
+                    f"new application is started. Stopped by {html_escape(e.get('by', '?'))} "
+                    f"({html_escape(e.get('role', ''))}) at {html_escape(e.get('at', ''))} UTC.</div>",
+                    unsafe_allow_html=True)
+
+
+def html_escape(x) -> str:
+    import html as _h
+    return _h.escape(str(x))
+
+
+CHAT_WIDTHS = {"narrow": [3.4, 1], "medium": [2.2, 1], "wide": [1.4, 1]}
+
+
 def page_layout():
-    """Split the page into content (left, about three quarters) and the assistant panel (right).
+    """Sign-in first, then the page: content on the left and the assistant panel on the right.
     The panel renders first, so it still shows when the page calls st.stop() later; it is sticky,
-    so it stays in view while the page scrolls. The conversation is kept in st.session_state,
-    which Streamlit shares across the pages of one browser session. On narrow screens Streamlit
-    stacks the columns, which puts the panel below the content."""
-    main, side = st.columns([3, 1], gap="medium")
+    so it stays in view while the page scrolls. Its width (narrow, medium, wide) is chosen at the
+    top of the panel and kept, like the conversation, in st.session_state across pages. On narrow
+    screens Streamlit stacks the columns, which puts the panel below the content."""
+    u = require_login()
+    sidebar_user(u)
+    if msg := st.session_state.pop("estop_message", None):
+        st.warning(msg)
+    width = st.session_state.get("chat_width", "medium")
+    main, side = st.columns(CHAT_WIDTHS.get(width, CHAT_WIDTHS["medium"]), gap="medium")
     with side:
         with st.container(key="chat-panel"):
+            picked = st.segmented_control("Panel width", list(CHAT_WIDTHS), default=width,
+                                          key="chat-width-pick", label_visibility="collapsed")
+            if picked and picked != width:
+                st.session_state["chat_width"] = picked
+                st.rerun()
             chat_panel()
     main.__enter__()  # everything the page draws after this call goes into the left column
+    emergency_banner()
     return main
 
 
@@ -867,6 +1068,7 @@ def chat_panel():
                     try:
                         plain = [{"role": t["role"], "content": t["content"]} for t in history]
                         answer = ask(question, plain, engine=engine(), scorer=model,
+                                     role=(current_user() or {}).get("role"),
                                      context_app_id=app_id, model=chosen)
                         text = answer.text
                         warning = ("Unverified numbers: " + ", ".join(answer.unsupported_numbers)
