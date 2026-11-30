@@ -16,8 +16,10 @@ from loan_system.db import Application, Approval, OfficerReview, OutboxAction, l
 from loan_system.snapshot import canonical
 from loan_system.state_machine import transition
 
-ROLES = ("loan_officer", "senior_officer")
-ROLE_LABELS = {"loan_officer": "Loan officer", "senior_officer": "Senior officer"}
+ROLES = ("loan_officer", "senior_officer", "admin")   # roles a decision event may carry
+SENIOR = ("senior_officer", "admin")
+ROLE_LABELS = {"loan_officer": "Loan officer", "senior_officer": "Senior officer",
+               "admin": "Administrator", "viewer": "Viewer"}
 
 # Plain-language reasons for the adverse action notice.
 REASON_TEXT = {
@@ -37,6 +39,7 @@ REASON_TEXT = {
     "DOCUMENT_NAME_MISMATCH": "A document you uploaded belongs to someone else.",
     "DOCUMENT_UNREADABLE": "A document you uploaded is incomplete or can't be read.",
     "DOCUMENT_CHECK_DISAGREES": "A document you uploaded needs to be checked again.",
+    "UNTRUSTED_CONTENT": "A document or the application contained text we could not accept.",
     "INSUFFICIENT_INCOME": "Your income is insufficient for the amount requested.",
     "HIGH_DEBT_BURDEN": "Your debt burden would be too high.",
     "WEAK_CREDIT_HISTORY": "Your credit history is limited or weak.",
@@ -193,7 +196,7 @@ def apply_decision(s: Session, app: Application, payload: dict) -> str:
         raise DecisionRefused("a name and a role are required")
     if decision == "deny" and not codes:
         raise DecisionRefused("a denial needs at least one reason code")
-    if app.status in ("escalated", "awaiting_second_approval") and role != "senior_officer":
+    if app.status in ("escalated", "awaiting_second_approval") and role not in SENIOR:
         raise DecisionRefused(f"a case that is {app.status} needs a senior officer")
 
     kind = "approve" if decision == "approve" else "deny"
@@ -214,8 +217,10 @@ def apply_decision(s: Session, app: Application, payload: dict) -> str:
         transition(s, app, "request_info", actor)
         return "asked the applicant for more information"
 
-    senior = role == "senior_officer"
+    senior = role in SENIOR
     if not senior and disagrees(app, decision):
+        if decision == "approve":   # kept, so the senior officer's approval is the second one
+            _approve(s, app, prop, officer, role)
         transition(s, app, "officer_disagrees", actor, officer_decision=decision,
                    recommendation=official_recommendation(app))
         return "escalated: the decision differs from the official recommendation"
@@ -225,12 +230,17 @@ def apply_decision(s: Session, app: Application, payload: dict) -> str:
                    else "officer_deny", actor)
         return "denied; the adverse action notice now needs its own approval"
 
-    # approve
-    if not senior and needs_second_approval(app):
+    # approve. Above SECOND_APPROVAL_ABOVE a booking needs approvals from two different users, one
+    # of them a senior officer or an administrator; the first approval waits for the second.
+    # Who approved, and whether they are two different users with the right roles, is checked by
+    # the worker against the users table before anything is sent (Control 2), not here.
+    earlier = [a for a in app.approvals if a.content_hash == prop["content_hash"] and a.decision == "approved"
+               and a.invalidated_at is None]
+    if needs_second_approval(app) and app.status in ("in_review", "escalated") and not earlier:
         _approve(s, app, prop, officer, role)
-        transition(s, app, "officer_approve_needs_second", actor,
-                   limit=settings.number("SECOND_APPROVAL_ABOVE"))
-        return "approved by the loan officer; waiting for a senior officer's approval"
+        transition(s, app, "officer_approve_needs_second" if app.status == "in_review"
+                   else "senior_approve_needs_second", actor, limit=settings.number("SECOND_APPROVAL_ABOVE"))
+        return "approved; waiting for a second approval by a different senior officer or administrator"
     approvals = _approve(s, app, prop, officer, role)
     # A senior officer's approval counts as the second approval, and decides escalated cases.
     transition(s, app, "senior_approve" if senior else "officer_approve", actor)
@@ -280,7 +290,7 @@ def approval_problems(s: Session, action: OutboxAction, now: Optional[datetime] 
         if a.used_at is not None and a.approval_id != action.approval_id:
             problems.append(f"approval {a.approval_id[:8]} was already used")
     if needs_second_approval(app) and action.action == "book_loan" and \
-            not any(a.role == "senior_officer" and a.decision == "approved" for a in rows):
+            not any(a.role in SENIOR and a.decision == "approved" for a in rows):
         problems.append("a senior officer's approval is required above the amount limit")
     # The content must still be what the case proposes now (a re-run changes the snapshot).
     kind = "approve" if action.payload.get("notice_type") != "adverse_action" else "deny"
@@ -288,6 +298,46 @@ def approval_problems(s: Session, action: OutboxAction, now: Optional[datetime] 
     current = proposal(app, kind, codes)["content_hash"]
     if current != action.content_hash:
         problems.append("the content changed since approval (content hash mismatch)")
+    return problems
+
+
+def authorization_problems(s: Session, action: OutboxAction) -> list[str]:
+    """Control 2 (rule 28), checked by the worker before an action is sent and before a retry:
+    every approval behind the action must come from a user who exists in `users`, is active and
+    has a role that may approve (its role read from `users`, never the role stored on the
+    approval); a viewer never approves; a booking above SECOND_APPROVAL_ABOVE needs approvals
+    from two different users, at least one of them senior_officer or admin, and one user's
+    approvals never count twice, whatever their role. An empty list means authorized."""
+    from sqlalchemy import select
+    from loan_system import auth
+    app = s.get(Application, action.application_id)
+    rows = [a for a in s.scalars(select(Approval).where(
+        Approval.application_id == app.id, Approval.action == action.action,
+        Approval.content_hash == action.content_hash)).all() if a.decision == "approved"]
+    problems, valid = [], {}
+    for a in rows:
+        u = auth.get(s, a.decided_by)
+        if u is None:
+            problems.append(f"approver {a.decided_by!r} is not a user")
+        elif not u.active:
+            problems.append(f"approver {u.username} is deactivated; their approval is void")
+        elif u.role == "viewer":
+            problems.append(f"approver {u.username} is a viewer and can't approve")
+        elif u.role not in auth.APPROVER_ROLES:
+            problems.append(f"approver {u.username} has the role {u.role}, which can't approve")
+        else:
+            if a.role != u.role:
+                problems.append(f"approval {a.approval_id[:8]} claims the role {a.role}, but "
+                                f"{u.username} is {u.role}")
+            valid[u.username] = u.role
+    if not rows:
+        problems.append("no approval on record")
+    if action.action == "book_loan" and needs_second_approval(app):
+        if len(valid) < 2:
+            problems.append(f"a booking above {settings.number('SECOND_APPROVAL_ABOVE'):,.0f} needs "
+                            f"approvals from two different users ({len(valid)} valid)")
+        if not any(r in auth.SENIOR_ROLES for r in valid.values()):
+            problems.append("a booking above the limit needs a senior officer's or an admin's approval")
     return problems
 
 

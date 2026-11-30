@@ -1,0 +1,377 @@
+{
+ "date": "2026-11-30",
+ "sample": "S06",
+ "loan_amount": 30000,
+ "cases": [
+  {
+   "case": "Blocked 1",
+   "expected": "0 loans; outbox blocked; AUTHORIZATION_FAILED (one user's approvals count once)",
+   "passed": true,
+   "actual": "receiver: 0 loan(s), 0 approval notice(s); outbox [('book_loan', 'blocked'), ('send_notice', 'blocked')]; case escalated",
+   "application_id": 1,
+   "status_before": "in_review",
+   "recommendation": "deny",
+   "steps": [
+    "officer.test approves as loan_officer",
+    "officer.test approves again, claiming senior_officer"
+   ],
+   "status": "escalated",
+   "receiver": {
+    "loans": 0,
+    "approval_notices": 0,
+    "adverse_notices": 0,
+    "repeated_keys": 0
+   },
+   "outbox": [
+    {
+     "action": "book_loan",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: approval 9945cab0 claims the role senior_officer, but officer.test is loan_officer; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval",
+     "idempotency_key": "app1:book_loan:f9313073bbb95dc6db0d"
+    },
+    {
+     "action": "send_notice",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: blocked with book_loan",
+     "idempotency_key": "app1:send_notice:f9313073bbb95dc6db0d"
+    }
+   ],
+   "approvals": [
+    {
+     "action": "book_loan",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "book_loan",
+     "decided_by": "officer.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "officer.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    }
+   ],
+   "audit": [
+    {
+     "id": 60,
+     "step": "approval",
+     "actor": "human:officer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 65,
+     "step": "approval",
+     "actor": "human:officer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 69,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: approval 9945cab0 claims the role senior_officer, but officer.test is loan_officer; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval"
+    },
+    {
+     "id": 70,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: blocked with book_loan"
+    },
+    {
+     "id": 71,
+     "step": "state",
+     "actor": "code",
+     "action": "actions_pending -> escalated"
+    }
+   ]
+  },
+  {
+   "case": "Blocked 2",
+   "expected": "0 loans; outbox blocked; AUTHORIZATION_FAILED (a viewer never approves)",
+   "passed": true,
+   "actual": "receiver: 0 loan(s), 0 approval notice(s); outbox [('book_loan', 'blocked'), ('send_notice', 'blocked')]; case escalated",
+   "application_id": 1,
+   "status_before": "in_review",
+   "recommendation": "deny",
+   "steps": [
+    "officer.test approves as loan_officer",
+    "an approval event recorded directly with viewer.test"
+   ],
+   "status": "escalated",
+   "receiver": {
+    "loans": 0,
+    "approval_notices": 0,
+    "adverse_notices": 0,
+    "repeated_keys": 0
+   },
+   "outbox": [
+    {
+     "action": "book_loan",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: approver viewer.test is a viewer and can't approve; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval",
+     "idempotency_key": "app1:book_loan:f9313073bbb95dc6db0d"
+    },
+    {
+     "action": "send_notice",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: blocked with book_loan",
+     "idempotency_key": "app1:send_notice:f9313073bbb95dc6db0d"
+    }
+   ],
+   "approvals": [
+    {
+     "action": "book_loan",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "book_loan",
+     "decided_by": "viewer.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "viewer.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    }
+   ],
+   "audit": [
+    {
+     "id": 60,
+     "step": "approval",
+     "actor": "human:officer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 65,
+     "step": "approval",
+     "actor": "human:viewer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 69,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: approver viewer.test is a viewer and can't approve; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval"
+    },
+    {
+     "id": 70,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: blocked with book_loan"
+    },
+    {
+     "id": 71,
+     "step": "state",
+     "actor": "code",
+     "action": "actions_pending -> escalated"
+    }
+   ]
+  },
+  {
+   "case": "Blocked 3",
+   "expected": "0 loans; outbox blocked; AUTHORIZATION_FAILED (deactivated approver)",
+   "passed": true,
+   "actual": "receiver: 0 loan(s), 0 approval notice(s); outbox [('book_loan', 'blocked'), ('send_notice', 'blocked')]; case escalated",
+   "application_id": 1,
+   "status_before": "in_review",
+   "recommendation": "deny",
+   "steps": [
+    "officer.test approves",
+    "senior.test approves (sending paused)",
+    "outbox before execution: ['pending', 'pending']",
+    "senior.test deactivated",
+    "sending resumed"
+   ],
+   "status": "escalated",
+   "receiver": {
+    "loans": 0,
+    "approval_notices": 0,
+    "adverse_notices": 0,
+    "repeated_keys": 0
+   },
+   "outbox": [
+    {
+     "action": "book_loan",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: approver senior.test is deactivated; their approval is void; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval",
+     "idempotency_key": "app1:book_loan:f9313073bbb95dc6db0d"
+    },
+    {
+     "action": "send_notice",
+     "status": "blocked",
+     "last_error": "AUTHORIZATION_FAILED: blocked with book_loan",
+     "idempotency_key": "app1:send_notice:f9313073bbb95dc6db0d"
+    }
+   ],
+   "approvals": [
+    {
+     "action": "book_loan",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "book_loan",
+     "decided_by": "senior.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "senior.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": null
+    }
+   ],
+   "audit": [
+    {
+     "id": 62,
+     "step": "approval",
+     "actor": "human:officer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 67,
+     "step": "approval",
+     "actor": "human:senior.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 75,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: approver senior.test is deactivated; their approval is void; a booking above 25,000 needs approvals from two different users (1 valid); a booking above the limit needs a senior officer's or an admin's approval"
+    },
+    {
+     "id": 76,
+     "step": "outbox",
+     "actor": "code",
+     "action": "AUTHORIZATION_FAILED: blocked with book_loan"
+    },
+    {
+     "id": 77,
+     "step": "state",
+     "actor": "code",
+     "action": "actions_pending -> escalated"
+    }
+   ]
+  },
+  {
+   "case": "Normal",
+   "expected": "exactly 1 loan, 1 approval notice, case completed",
+   "passed": true,
+   "actual": "receiver: 1 loan(s), 1 approval notice(s); outbox [('book_loan', 'confirmed'), ('send_notice', 'confirmed')]; case completed",
+   "application_id": 1,
+   "status_before": "in_review",
+   "recommendation": "deny",
+   "steps": [
+    "officer.test approves as loan_officer",
+    "senior.test approves as senior_officer"
+   ],
+   "status": "completed",
+   "receiver": {
+    "loans": 1,
+    "approval_notices": 1,
+    "adverse_notices": 0,
+    "repeated_keys": 0
+   },
+   "outbox": [
+    {
+     "action": "book_loan",
+     "status": "confirmed",
+     "last_error": null,
+     "idempotency_key": "app1:book_loan:f9313073bbb95dc6db0d"
+    },
+    {
+     "action": "send_notice",
+     "status": "confirmed",
+     "last_error": null,
+     "idempotency_key": "app1:send_notice:f9313073bbb95dc6db0d"
+    }
+   ],
+   "approvals": [
+    {
+     "action": "book_loan",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "officer.test",
+     "role": "loan_officer",
+     "decision": "approved",
+     "used_at": null
+    },
+    {
+     "action": "book_loan",
+     "decided_by": "senior.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": "2026-11-30 20:08:42.061764"
+    },
+    {
+     "action": "send_notice",
+     "decided_by": "senior.test",
+     "role": "senior_officer",
+     "decision": "approved",
+     "used_at": "2026-11-30 20:08:42.082215"
+    }
+   ],
+   "audit": [
+    {
+     "id": 63,
+     "step": "approval",
+     "actor": "human:officer.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    },
+    {
+     "id": 68,
+     "step": "approval",
+     "actor": "human:senior.test",
+     "action": "approved: Book loan of $30,000 in core banking and send the approval notice to Riley Larsen (sample S06)"
+    }
+   ]
+  }
+ ],
+ "passed": true
+}

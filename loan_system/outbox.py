@@ -27,8 +27,10 @@ SENDERS = {"book_loan": receiver.book_loan, "send_notice": receiver.send_notice}
 
 
 def sending_paused(s: Session) -> bool:
+    """Sending is paused (an Operations intervention) or the emergency stop is on."""
+    from loan_system import emergency
     row = s.get(Control, "sending_paused")
-    return bool(row and row.value)
+    return bool(row and row.value) or emergency.active(s)
 
 
 def _confirm(s: Session, action: OutboxAction, result: dict, via: str) -> None:
@@ -106,6 +108,27 @@ def _process_action(engine, action_id: str) -> str:
 
         if action.status != "pending":
             return f"skipped ({action.status})"
+
+        # Control 2 (rule 28): who approved, checked against the users table at execution time.
+        from loan_system.oversight import authorization_problems
+        denied = authorization_problems(s, action)
+        if denied:
+            reason = "; ".join(denied)
+            action.status, action.last_error, action.updated_at = "blocked", f"AUTHORIZATION_FAILED: {reason}", utcnow()
+            log(s, "outbox", "code", f"AUTHORIZATION_FAILED: {reason}", app.id, action_id=action.action_id,
+                idempotency_key=action.idempotency_key, problems=denied, sent=False)
+            # The case's other actions for the same content (the approval notice) are blocked too:
+            # nothing of this approval goes out.
+            for other in s.scalars(select(OutboxAction).where(
+                    OutboxAction.application_id == app.id, OutboxAction.content_hash == action.content_hash,
+                    OutboxAction.action_id != action.action_id, OutboxAction.status == "pending")):
+                other.status, other.updated_at = "blocked", utcnow()
+                other.last_error = f"AUTHORIZATION_FAILED: blocked with {action.action}"
+                log(s, "outbox", "code", f"AUTHORIZATION_FAILED: blocked with {action.action}", app.id,
+                    action_id=other.action_id, idempotency_key=other.idempotency_key, sent=False)
+            transition_or_log(s, app, "authorization_failed", reason=reason)
+            s.commit()
+            return f"blocked: AUTHORIZATION_FAILED: {reason}"
 
         # Rule 17: the approval is checked again at execution time.
         problems = approval_problems(s, action)
