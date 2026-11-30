@@ -839,27 +839,30 @@ completed), and in the UI (the experiment's traces listed).
 ```mermaid
 flowchart LR
   subgraph TEAM["System boundary: the team's computer"]
-    subgraph UI["Dashboard process: streamlit run app/Home.py"]
-      P3["3 Score an applicant<br/>records an event"]
+    SUP{{"Supervisor: python run.py<br/>starts, watches and stops every process<br/>applies worker controls"}}
+    subgraph UI["Dashboard process (Streamlit)"]
+      P3["3 Score an applicant · bulk intake<br/>records events"]
       P4["4 Officer review queue<br/>HUMAN CHECKPOINT: decisions, approvals"]:::human
-      P6["6 Operations<br/>monitor, interventions, timeline"]
+      P6["6 Operations<br/>monitor, workers, interventions, timeline"]
       PO["1 Portfolio · 2 Model · 5 Audit log"]
-      CHAT["Assistant chat<br/>assistant.py · query.py"]
+      CHAT["Chat panel on every page<br/>assistant.py · query.py · reports.py"]
     end
     INBOX[/"inbox/ JSON + documents<br/>simulated webhook (event source)"/]:::simulated
-    subgraph WK["Worker process: python worker.py"]
-      EVQ["events.py · claim, dedupe, timers"]
-      WF["workflow.py · steps 1 to 9<br/>extraction.py · consistency.py · snapshot.py"]
+    CLI["workers.py<br/>second terminal"]
+    subgraph WK["Workers: worker-main (permanent) and worker-1..N (one per application)"]
+      EVQ["events.py · claim (worker id), dedupe, timers"]
+      WF["workflow.py · steps 1 to 9<br/>extraction.py · doc_check.py · consistency.py · snapshot.py"]
       DEC["decision.py<br/>Kev 4B (official)"]
       OBX["outbox.py · approval re-check,<br/>idempotency key, lookup before retry"]
       SM["state_machine.py"]
     end
     KEV[("Kev 4B · llama.cpp<br/>localhost:8000")]:::local
+    D1[("d1 2B · llama.cpp<br/>localhost:8080 · document check")]:::local
     PHX[("MLflow (optional)<br/>localhost:5000 · traces, eval runs")]:::local
     subgraph STATE["State and logs (SQLite, WAL)"]
-      DB[("loans.db: applications, documents, fields, flags,<br/>risk_scores, snapshots, recommendations, kev_judgments,<br/>officer_reviews, approvals, outbox, events, controls")]
+      DB[("loans.db: applications, documents, fields, flags,<br/>risk_scores, snapshots, recommendations, kev_judgments,<br/>officer_reviews, approvals, outbox, events, controls,<br/>staged_applications")]
       AUD[("audit_log · append-only<br/>run_id, tokens, trace_id")]
-      UP[("uploads/ · applicant files")]
+      UP[("uploads/ · staging/ · reports/")]
       MOD[("models/ · EBM .pkl + .json")]
     end
     subgraph RCV["Simulated external systems (separate store)"]
@@ -870,12 +873,16 @@ flowchart LR
   end
   LLM[("School LLM server · Ollama API<br/>outside the team's control")]:::external
   BUREAU["Credit bureau, real notice and core banking APIs,<br/>sign-in, a database server for several workers"]:::planned
+  SUP -.->|"starts"| UI & WK & KEV & D1 & PHX
+  SUP -->|"applies workers_* events,<br/>starts application workers"| DB
   P3 -->|"application_submitted"| DB
   INBOX --> EVQ
   P4 -->|"review_decision, notice_approval"| DB
-  P6 -->|"cancel, pause, retry"| DB
+  P6 -->|"cancel, pause, retry, worker controls"| DB
+  CLI -->|"worker controls"| DB
   DB --> EVQ --> WF --> DEC
   WF --> SM
+  WF -->|"page images, choice questions"| D1
   DEC -->|"typed questions"| KEV
   WF -->|"vision fallback only"| LLM
   CHAT --> LLM
@@ -901,7 +908,7 @@ flowchart LR
   classDef local fill:#f3e8fb,stroke:#7b3fa6,color:#4f2470
 ```
 
-The dashboard and the worker are separate processes that share only the database: the
+The supervisor (`run.py`) starts and watches every process; the dashboard and the workers are separate processes that share only the database: the
 dashboard records events and never performs an external action (rule 16); the worker applies
 events and carries out approved actions. State lives in `loans.db` (every result, event,
 approval and outbox action), applicant files in `uploads/`, and the record of what happened in
@@ -1417,6 +1424,21 @@ prices with sources, latency and reliability, operational records):
   within 48 hours is **met in the test** (median 74 s with a scripted officer); with real officers
   it depends on their review time.
 
+## What changed since Milestone 3
+
+| Change | Reason |
+|---|---|
+| **One supervisor, `python run.py`**, starts and watches Kev, d1, the school-server check, the workers, Streamlit and MLflow in one terminal, with `[success]`/`[failure]` per step, a startup summary and one Ctrl+C to stop everything | Starting the system took several terminals and steps; a failure now says what it means, and nothing is left running after Ctrl+C |
+| **`keep_alive` and a startup warm-up** for the school server | The first call to a cold model was several times slower than the next; the warm-up takes that delay at startup, in the background |
+| **Shadow mode removed** | Kev is the only official mode; the shadow Qwen call cost 3 to 9 times the official model operations per shadowed case and a median 42 s of worker time, and Kev's safeguards (uncertain or unavailable marking, critical flags, validation, the officer's decision) stay |
+| **A worker swarm**: one permanent worker and one application worker per application in progress, within a limit set from the computer's resources, with a suggested number from Kev's slots and share | Applications no longer wait for each other behind one worker; the limit keeps the computer responsive |
+| **Bulk intake** on page 3 with a staged queue and Start | Many applications can be checked before anything is processed, run with a chosen number of workers, and run again to compare |
+| **The chat panel** with tools run at the same time, a tools-used list, model chips and identifiers in Courier New | Answers needing several tools come faster; the officer sees what the assistant did and with which model |
+| **The review tool** (`create_review`) | A progress review whose numbers all come from code, with the model writing only the text around them |
+| **The d1 document check, confirmed by code** | A wrong document, someone else's document or an unreadable page is caught before the rules, without trusting a model alone |
+| **MLflow replaces Phoenix** | One local tool for traces and for the evaluation scripts' results |
+| **Model benchmarks** (`docs/benchmarks.md`) | A documented view of the school server's models: published score, price and measured latency |
+
 ## What changed since Milestone 2
 
 | Change | Reason |
@@ -1453,6 +1475,10 @@ prices with sources, latency and reliability, operational records):
 | **In-place schema migration of the real `loans.db`** (new) | Phase 3 added states to the `applications.status` CHECK constraint (and a source to `flags`). Rule 24 allows recreating a table only if it and every table referencing it are empty; `applications` was empty but `audit_log`, which references it, held a row, so it couldn't be recreated | Recreate the table (refused by rule 24), or stop and ask (stop condition 3) | Uses SQLite's documented `writable_schema` procedure, which is easy to get wrong, so it is limited to *widening* a constraint (every existing row still satisfies the new one); narrowing on a table with data is refused | `db._update_in_checks`: a backup of the file first (`loans.pre-migration-20261104T090859Z.db`), no row read or changed, `schema_version` incremented, then `PRAGMA integrity_check` must return ok, or the migration raises. Tested on a copy of the real file first (integrity ok, the audit row intact, new states accepted, unknown states rejected, a second start changes nothing); on the real file the migration completed (it raises otherwise), and `PRAGMA integrity_check` on it returns ok (rechecked 2026-11-04) |
 | **Outside AIs rated the explanations** (new) | A blind rating needs raters who didn't write the explanations and don't know which mode wrote each one | Only the team rates; or no rating | An exception to rule 15, decided by the team: the 60 K2 explanations and the case summaries of S01 to S20 were sent to three outside AIs for this rating only. Their judgments are AI judgments, not human ones | The samples are generated from the public dataset and are fictional; the summaries and explanations hold no name, gender or age (checked: the case summary prints neither). The workflow itself still sends applicant data only to the school server and Kev. Judged by: the team's decision |
 | **The original samples stay unchanged** (new) | S01 to S20 are the inputs of every earlier result (Milestone 2 cases, the model comparison, K2); changing them would break the comparison | Regenerate the originals with realistic deposit patterns | Their bank statements always show 2 payroll deposits, so the 11 weekly and monthly samples get `PAY_FREQUENCY_INCONSISTENT` (a warning), which colors every result on those samples | `samples/originals.sha256`: all 41 files (40 documents and `answer_key.json`) reproduce byte for byte. New layouts and photos went into S21 to S25 with their own seed. The check itself is correct: S21 passes it and S23's planted employer mismatch is caught. Judged by: the recorded hashes |
+| **Remove shadow mode** (new) | Kev is the only official decision mode, so the shadow Qwen call only added a second opinion on sampled cases | Keep sampled shadow mode (every 10th case) | No running agreement rate between Kev and Qwen; Kev's safeguards remain: Kev uncertain or unavailable marks the case, critical flags, validation, and the officer decides every case | Phase 3 cost run: the shadow call cost $0.000570 to $0.001906 per shadowed case and a median 42.4 s of worker time; without it processing fell from a median 20.7 s to 7.3 s (2026-11-30 cost run). Milestone 3 cases still 9 of 9. Judged by: the cost and latency measurements |
+| **The d1 document check with code confirmation** (new) | A wrong document, another person's document or an unreadable page must be caught, and no model may reject on its own (rule 25) | Trust d1's answers alone; or code checks alone | One to two d1 requests per document (one per page; two images exceed its batch), a median 2.4 s per document; what code can't confirm is only a warning | `test_profiles/doc_check/`: all 10 slots as expected (T2 and T5 type, T3 name, T4 unreadable, T1 none); S01 to S25: no document flag on 50 correct documents. Judged by: `expected.json` and the false-alarm count |
+| **MLflow over Phoenix** (new) | One local tool records the run traces and the evaluation scripts' results; its store is a local file, so tracing works with the UI stopped | Keep Phoenix (traces only) | A larger package; the MLflow UI shows more than the project uses | Tracing on: the run's trace with every step, Kev and d1 span, its id in the audit rows; off: no trace ids; MLflow unreachable: the run and a chat question completed. Judged by: the G test |
+| **Several workers on SQLite** (new) | Applications in progress shouldn't wait for each other, and SQLite needs no server (rule 7) | One worker; or a database server | One writer at a time: every write must be a short transaction (one nested write deadlocked and was fixed); a database server stays planned for many workers | The five `doc_check` applications with 2 workers: every event processed exactly once, no "database is locked", the same results as with 1 worker; controls applied without losing or repeating an event. Judged by: the C2 and C3 tests |
 | **Kev orders the queue only within rule tiers** (new) | Rules decide urgency that must never be outranked (failed actions, expiring approvals, overdue cases); Kev only orders equals | Order everything by Kev's score, or only by time waiting | Needs a Kev call per new snapshot (median 2.46 s); with any unscored case the whole queue falls back to rules | H5 test: S04 (0.84) above S06 (0.41) in one tier; an expiring approval on the lowest score (0.36) first; Kev stopped → "ordered by rules"; a refresh made no Kev call. Judged by: the H5 test |
 
 ## Rules and thresholds
@@ -1577,12 +1603,35 @@ verify, so the client skips the certificate check for that host only. Without th
 workflow still runs: only the vision fallback is skipped (unread fields stay `needs_review`), and
 the chat assistant is unavailable.
 
-**Settings** (in `.env`, documented in `.env.example`). The design values: `APPROVAL_EXPIRY_HOURS`
-72, `REVIEW_DEADLINE_HOURS` 48, `SECOND_APPROVAL_ABOVE` 25000, `RECEIVER_MAX_ATTEMPTS` 3,
-`EXTRACTION_MODE` hybrid (or `no_llm`), `DECISION_MODE` kev (the only official value),
-`KEV_BASE_URL` http://localhost:8000, `KEV_ATTENTION_THRESHOLD` 0.7,
-`DUE_SOON_HOURS` 4, `WAITING_WARN_SHARE` 0.75, `MLFLOW_ENABLED` false. Every `*_HOURS` duration
-can be overridden with `*_MINUTES` or `*_SECONDS` for tests.
+**Settings** (in `.env`, documented in `.env.example`):
+
+| Setting | Value | Meaning |
+|---|---|---|
+| `APPROVAL_EXPIRY_HOURS` | 72 | An approval can't be executed after this |
+| `REVIEW_DEADLINE_HOURS` | 48 | A case waiting longer for review is escalated |
+| `SECOND_APPROVAL_ABOVE` | 25000 | Loans above this amount need a senior officer's approval too |
+| `RECEIVER_MAX_ATTEMPTS` | 3 | Send attempts per external action before escalating |
+| `EXTRACTION_MODE` | `hybrid` | `hybrid`: Qwen vision is the fallback; `no_llm`: the officer is |
+| `DECISION_MODE` | `kev` | The only official decision mode |
+| `KEV_BASE_URL` | `http://localhost:8000` | Kev 4B, local |
+| `KEV_COMMAND` | `llama-server -hf ggml-org/Kev-4B-GGUF:Q8_0 --port 8000` | How `run.py` starts Kev |
+| `D1_BASE_URL` | `http://localhost:8080` | d1 2B, local |
+| `D1_COMMAND` | `llama-server -hf LiquidAI/d1-2B-GGUF:Q8_0 --port 8080` | How `run.py` starts d1 |
+| `DOC_CHECK_THRESHOLD` | 0.7 | A d1 answer counts only at or above this score |
+| `WORKERS_LIMIT` | `auto` | Most application workers at once: `auto` (from the computer's resources) or a whole number |
+| `LLM_KEEP_ALIVE` | `10m` | `keep_alive` sent with every school-server request |
+| `LLM_VERIFY_SSL` | `false` | `false` turns the certificate check off for the school server's session only |
+| `KEV_ATTENTION_THRESHOLD` | 0.7 | A case "needs attention" when a Kev priority score reaches this |
+| `DUE_SOON_HOURS` | 4 | A deadline closer than this counts as "due soon" |
+| `WAITING_WARN_SHARE` | 0.75 | Oldest waiting time turns amber at this share of the review deadline |
+| `MLFLOW_ENABLED` | `false` | Tracing to a local MLflow |
+| `MLFLOW_PORT` | 5000 | Local MLflow UI |
+
+Every `*_HOURS` duration can be overridden with `*_MINUTES` or `*_SECONDS` for tests. Optional
+limits with their defaults (`KEV_TIMEOUT_SECONDS` 60, `D1_TIMEOUT_SECONDS` 120,
+`LOCAL_MODEL_START_SECONDS` 120, `WORKER_STOP_GRACE_SECONDS` 30, `WORKER_POLL_SECONDS` 2,
+`EVENT_CLAIM_TIMEOUT_MINUTES` 15, `RECEIVER_RETRY_DELAY_SECONDS` 2) and folders (`INBOX_DIR`,
+`UPLOADS_DIR`, `STAGING_DIR`, `REPORTS_DIR`, `MLFLOW_TRACKING_URI`) are listed in `.env.example`.
 
 `make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
 income mismatch) and `answer_key.json`; `--only-new` writes S21 onward and
@@ -1655,6 +1704,10 @@ simulated receiver, events and the worker, human oversight with approvals, the o
 Milestone 3 cases and the Operations page, the extraction chain and consistency checks, the
 decision modes with Kev as the official mode, Kev queue priority, `query_data`, optional
 tracing, the Part K comparisons, and the production and cost write-up
-([`docs/production.md`](docs/production.md)).
+([`docs/production.md`](docs/production.md)). Phase 4 (before Milestone 4): the supervisor
+(`run.py`) with startup logs and one Ctrl+C, `keep_alive` and the warm-up, shadow mode removed,
+the worker swarm and bulk intake, the chat panel (concurrent tools, tools used, model chips), the
+review tool, the d1 document check, MLflow tracing, and the model benchmarks
+([`docs/benchmarks.md`](docs/benchmarks.md)).
 
 **Planned:** see Next steps.

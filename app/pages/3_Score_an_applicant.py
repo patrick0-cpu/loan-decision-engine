@@ -17,7 +17,7 @@ from documents import MAX_BYTES  # noqa: E402
 from workflow import PROFILE  # noqa: E402
 
 st.title("Score an applicant")
-st.caption("Gender and age are not collected here: the model never uses them. Neither are "
+st.caption("Neither are "
            "employment experience or credit history length, which track age closely and were "
            "removed from the model. The result is a recommendation for a loan officer, never a "
            "decision.")

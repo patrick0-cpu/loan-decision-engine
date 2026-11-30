@@ -15,9 +15,11 @@ requires them.
 ```mermaid
 flowchart LR
   subgraph PC["The team's computer (system boundary)"]
-    DASH["Dashboard process<br/>streamlit run app/Home.py<br/>records events only"]
-    WORK["Worker process<br/>python worker.py<br/>workflow, timers, outbox"]
-    KEV[("Kev 4B · llama.cpp<br/>localhost:8000<br/>next to the worker")]
+    SUP{{"Supervisor<br/>python run.py · one terminal"}}
+    DASH["Dashboard process<br/>Streamlit · records events only"]
+    WORK["Workers<br/>worker-main + one per application<br/>workflow, timers, outbox"]
+    KEV[("Kev 4B · llama.cpp<br/>localhost:8000<br/>next to the workers")]
+    D1[("d1 2B · llama.cpp<br/>localhost:8080 · document check")]
     PHX[("MLflow (optional)<br/>localhost:5000")]
     subgraph ST["State and logs"]
       DB[("loans.db (SQLite, WAL)<br/>results, events, approvals, outbox,<br/>audit_log append-only")]
@@ -36,7 +38,9 @@ flowchart LR
   WORK <-->|"claims events, writes results"| DB
   WORK --> UP & MOD
   IN --> WORK
+  SUP -.->|"starts, watches, stops"| DASH & WORK & KEV & D1 & PHX
   WORK -->|"typed questions"| KEV
+  WORK -->|"page images"| D1
   WORK -->|"vision fallback"| LLM
   DASH -->|"chat assistant"| LLM
   WORK -->|"send_notice, book_loan, lookup"| RCV --> RDB
@@ -47,12 +51,14 @@ flowchart LR
 
 | Component | Runs today | Production placement (team input) |
 |---|---|---|
-| Dashboard | Streamlit process on the team's computer | Same; a separate process from the worker (Part C) |
-| Worker | `python worker.py`, one process | Same, one worker. **Planned:** a database server if several workers run at once |
-| `loans.db` | SQLite file next to the code (WAL mode) | Same with one worker; database server planned for several |
+| Supervisor | `python run.py`, one terminal: starts, watches and stops every process | Same |
+| Dashboard | Streamlit process on the team's computer | Same; a separate process from the workers |
+| Workers | `worker-main` plus one application worker per application in progress, within the limit from the computer's resources (`WORKERS_LIMIT`) | Same. **Planned:** a database server when many workers run at once |
+| `loans.db` | SQLite file next to the code (WAL mode); several workers tested | Same; database server planned for many workers |
 | `receiver.db` | SQLite file of the simulated receiver | Same: the notice service and core banking are simulated by `receiver/`; no real systems or fees are in scope |
 | `uploads/`, `inbox/` | Folders on the team's computer | Same |
-| Kev 4B | llama.cpp server on `localhost:8000` | Next to the worker |
+| Kev 4B | llama.cpp server on `localhost:8000`, started by `run.py` | Next to the workers |
+| d1 2B | llama.cpp server on `localhost:8080`, started by `run.py` | Next to the workers |
 | LLM | School server (`qwen3.5:35b`), outside the team's control | Same |
 | MLflow | Optional, `localhost:5000`, local store `mlflow/` | Same, optional |
 
