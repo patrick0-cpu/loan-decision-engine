@@ -446,3 +446,82 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
   has no `--help`, so the smoke test started a full query evaluation (on a database copy); it was
   stopped.
 
+## Part J. Documentation and final checks
+
+### J. Documentation and final checks — ✅ Done
+- Test:
+  - Regression after Part I: Milestone 3 cases 9 of 9; `eval/run_cases.py` 6 of 6 (the "Kev and
+    the LLM unavailable" case now also shows `CRITICAL_FLAG:DOCUMENT_NAME_MISMATCH`: that case
+    submits the form as "Eval Kev down" with Jordan Novak's documents, so the document check is
+    right); all 7 pages render; all 5 Mermaid diagrams render (Mermaid 10.9.1, headless Chrome);
+    `python run.py` starts and stops cleanly.
+  - The real `loans.db`: no new row (45,000 `historical_loans`, `audit_log` still 9 rows, max id 9,
+    every other table empty, including the new `staged_applications`); the real `receiver.db`: 0
+    requests, its 1 `faults` row. Schema only: the `events.worker_id` column and the empty
+    `staged_applications` table were added, and the empty `flags` table took the new source
+    `document`, as rule 24 allows.
+  - `uploads/` empty; no `inbox/`, `reports/` or `staging/`; `uploads/`, `inbox/`, `reports/`,
+    `staging/`, `mlflow/`, `mlruns/`, `.run/`, the databases and `.env` are git-ignored;
+    `git log --all -- .env` prints nothing.
+- Changes: `app/pages/3_Score_an_applicant.py` (the sentence starting "Gender and age" removed,
+  nothing else on the page changed); README: the component diagram with the supervisor, the
+  workers, d1, MLflow and the staged queue; "What changed since Milestone 3" with the reason for
+  each change; design decision records for removing shadow mode, the d1 document check with code
+  confirmation, MLflow over Phoenix, and several workers on SQLite; the settings table; the
+  project status; `docs/production.md` (deployment view with the supervisor and d1). The other
+  README sections named in Part J (the supervisor and terminal logs, workers, bulk intake, the
+  chat panel, tools used, model chips, the review tool, the d1 check, MLflow, the benchmarks) were
+  written in their parts.
+- README sections changed: "Architecture", "What changed since Milestone 3" (new), "Design
+  decision records", "Setup" (settings), "Project status".
+- Decisions: the remaining caption on the Score page now starts "Neither are employment
+  experience…", as the spec asked for removing only that sentence.
+- Problems: none.
+
+## Phase 4 summary
+
+| Part | Step | Status | Note |
+|---|---|---|---|
+| A | A1 Supervisor | ✅ Done | Kev and d1 reused or started; port-match check |
+| A | A2 Terminal logs and Ctrl+C | ✅ Done | `[success]`/`[failure]` per step, summary, nothing left running |
+| A | A3 Cold starts | ✅ Done | Cold 7.8 s, warm 0.8 s; warm-up 9.1 s at startup; server default keep_alive is 30 min |
+| B | Remove shadow mode | ✅ Done | Processing median 20.7 s → 7.3 s; M3 9 of 9 |
+| C | C1 Workers on demand | ✅ Done | Auto limit 1 on this computer (about 1 GB free) |
+| C | C2 Several workers on SQLite | ✅ Done | Exactly once, no lock error (one nested write fixed) |
+| C | C3 Controls | ✅ Done | Page and CLI; no worker started while paused |
+| C | C4 Bulk intake | ✅ Done | Staged queue, Start, Run again, progress |
+| D | D1 Chat panel | ✅ Done | Sticky; conversation kept across pages |
+| D | D2 Tools at the same time | ✅ Done | Overlap measured; same answer |
+| D | D3 Tools used | ✅ Done | |
+| D | D4 Model chips | ✅ Done | 13 tool models from `/api/show`; 2 bugs fixed (thinking, lost audit row) |
+| D | D5 Courier New | ⚠️ Done with issues | Interactive grids and the audit log stay in the grid font |
+| E | Review tool | ✅ Done | Every fact equal to an independent query on 9 copies |
+| F | F1 to F3 d1 document check | ✅ Done | 10 of 10 slots as expected; 0 false alarms on 50 documents |
+| G | MLflow | ✅ Done | On, off, unreachable, UI |
+| H | H1 Score vs cost | ⚠️ Done with issues | Only 3 of 16 chat models have a score on one public index |
+| H | H2 Latency table | ✅ Done | |
+| I | File organization | ✅ Done | `loan_system/` package, `scripts/`; full regression passes |
+| J | Documentation and final checks | ✅ Done | No new rows in the real databases |
+
+No required test is failing.
+
+## Waiting for the user
+
+1. **`keep_alive`:** the school server's own default keeps a model loaded for 30 minutes
+   (`/api/ps` after a request without `keep_alive`); `LLM_KEEP_ALIVE=10m`, as specified, shortens
+   that. Keep 10m, or raise it to 30m?
+2. **The automatic worker limit is 1 on this computer:** about 1 GB of its 15.6 GB was free while
+   Kev, d1 and the other programs ran, so the memory term gives 1. The tests used
+   `WORKERS_LIMIT=3`. Set a number in `.env`, or keep `auto`.
+3. **Benchmarks (H1):** no single public benchmark scoring most of the 16 chat models was found;
+   the graph has 3 points (Artificial Analysis, 2026-04-13). If the team has a source (or wants
+   ranks from the Arena text leaderboard, which lists 8 of the models), the graph can be redrawn.
+4. **Identifiers in Courier New (D5):** the monitor's case list, page 4's queue and the audit log
+   page use Streamlit's grid, which draws every cell in one font. Making them HTML tables would
+   lose row selection on the first two.
+5. **Kev is slower with d1 on the same GPU:** Kev's decision request took a median 6.4 s in the
+   2026-11-30 cost run against 2.9 s in Phase 3, with under 1 GB of GPU memory free.
+6. **Playwright** was used for the screenshots and the browser tests (pip, in the venv); it isn't
+   in `requirements.txt`. `CLAUDE.md` stays untracked.
+7. Still open from before: the 9 `audit_log` rows in the real `loans.db` (test rows 2 to 4 from
+   Phase 3, service starts and one chat question), and the legal wording of the notice templates.
