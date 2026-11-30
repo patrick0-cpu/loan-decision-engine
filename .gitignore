@@ -10,7 +10,6 @@ uploads/
 models_experiments/
 docs/archive/
 inbox/
-phoenix_data/
 !eval/results/**/explanations_blind.csv
 !eval/results/**/ratings/*.csv
 eval/results/**/case_summaries/

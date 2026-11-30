@@ -262,6 +262,12 @@ def main():
     out = ROOT / "eval" / "results" / result["date"]
     out.mkdir(parents=True, exist_ok=True)
     (out / "cost_model.json").write_text(json.dumps(result, indent=1, default=str))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("cost_model", out / "cost_model.json")
+    except Exception:  # noqa: BLE001
+        pass
     L = [f"# Measured quantities and cost model ({result['date']})", "",
          f"{n} sample applications through the inbox, the worker (Kev official, hybrid extraction), a "
          f"scripted officer approval on page 4, and the outbox; {len(completed)} completed.", "",

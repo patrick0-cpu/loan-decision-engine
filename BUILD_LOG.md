@@ -344,3 +344,40 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
 - Decisions: none.
 - Problems: none.
 
+## Part G. MLflow replaces Phoenix
+
+### G. MLflow tracing — ✅ Done
+- Test (database copies, S01 through the workflow and one chat question each):
+  - Off: no trace id written (the one trace id in the copy is an older row of the real database).
+  - On (local SQLite store): 35 of the 39 audit rows of the run and the question carry a trace id;
+    MLflow holds the run's trace, its root span `workflow run` (attributes `run_id`,
+    `application_id`, `status`) with the spans of every step, `kev: decision`, `kev: priority` and
+    `d1: document check`, and the question's trace (`assistant`, `llm: assistant`); the workflow
+    trace id equals the audit rows'. No span holds the key, a `Bearer` header or base64 image data.
+  - MLflow unreachable (`MLFLOW_TRACKING_URI=http://localhost:5999`): the run (in_review) and the
+    question completed.
+  - UI: `mlflow ui` on the store answered `/health` OK and listed the experiment's 3 traces
+    (screenshot checked). `run.py` with `MLFLOW_ENABLED=true`: `mlflow [success] (11.7 s): UI at
+    http://localhost:5008`, in the summary, and "mlflow stopped; port 5008 free" on Ctrl+C.
+- Changes: `tracing.py` rewritten on MLflow (same `span`/`set`/`error`/`current_trace_id`
+  interface, so no caller changed; `log_run` and `log_result_file` for the evaluation scripts;
+  retries off and a 5 s timeout so an unreachable server fails fast); `eval/run_m3_cases.py`,
+  `run_cases.py`, `cost_model.py`, `latency.py`, `speed_test.py`, `compare_m3.py`,
+  `run_query_eval.py` (log their result file as an MLflow run when enabled); `workflow.py` (the
+  root span's input names the application and run); `settings.py`, `.env`, `.env.example`
+  (`PHOENIX_*` removed, `MLFLOW_ENABLED`, `MLFLOW_PORT`, the other Phase 4 settings),
+  `requirements.txt` (Phoenix and OpenInference out; `mlflow>=3.18`, `psutil` in); `.gitignore`
+  (`mlflow/`, `mlruns/`). Packages: `mlflow` 3.18.0 installed; `arize-phoenix` (and its client,
+  evals, otel, sqlean), `openinference-*` and the leftover `strawberry-graphql` uninstalled; `pip
+  check` clean. The local Phoenix data folder (`phoenix_data/`, 27 MB of Phase 3 test traces) was
+  deleted.
+- README sections changed: "Features", "Decision modes" ("Tracing"), "Architecture" (component
+  diagram node, file tree), "Setup" (MLflow, settings, ignored files), "Responsible use", "What
+  changed since Milestone 2", "Project status"; `docs/production.md` (deployment, reliability,
+  records).
+- Decisions: the default store is a local SQLite file, so tracing works with the UI stopped; the
+  UI only reads it. MLflow's own spans come from `mlflow.start_span` (no autolog), with inputs
+  and outputs set from the text attributes.
+- Problems: the first UI check waited for the page to go idle, which the MLflow UI never does (it
+  polls); it now waits for the page to load.
+

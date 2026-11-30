@@ -658,6 +658,12 @@ def main():
             shutil.rmtree(base, ignore_errors=True)
     (out / "m3_cases.json").write_text(json.dumps({"date": date, "cases": results, "timelines": exports},
                                                   indent=1, default=str))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("m3_cases", out / "m3_cases.json")
+    except Exception:  # noqa: BLE001
+        pass
     lines = [f"# Milestone 3 test cases ({date})", "",
              "Each case ran on its own copy of `loans.db` and a fresh `receiver.db`, with real worker "
              "processes. Official decision mode that ran (read from the official recommendation "

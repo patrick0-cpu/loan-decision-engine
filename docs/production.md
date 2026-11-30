@@ -18,7 +18,7 @@ flowchart LR
     DASH["Dashboard process<br/>streamlit run app/Home.py<br/>records events only"]
     WORK["Worker process<br/>python worker.py<br/>workflow, timers, outbox"]
     KEV[("Kev 4B · llama.cpp<br/>localhost:8000<br/>next to the worker")]
-    PHX[("Phoenix (optional)<br/>localhost:6006")]
+    PHX[("MLflow (optional)<br/>localhost:5000")]
     subgraph ST["State and logs"]
       DB[("loans.db (SQLite, WAL)<br/>results, events, approvals, outbox,<br/>audit_log append-only")]
       UP[("uploads/ · applicant files")]
@@ -54,7 +54,7 @@ flowchart LR
 | `uploads/`, `inbox/` | Folders on the team's computer | Same |
 | Kev 4B | llama.cpp server on `localhost:8000` | Next to the worker |
 | LLM | School server (`qwen3.5:35b`), outside the team's control | Same |
-| Phoenix | Optional, `localhost:6006` | Same, optional |
+| MLflow | Optional, `localhost:5000`, local store `mlflow/` | Same, optional |
 
 State lives in `loans.db` (every result, event, approval and outbox action) and `uploads/`; the
 official record of what happened is `audit_log`; the receiver's effects are in `receiver.db`.
@@ -218,7 +218,7 @@ officer decides every case by design (rule 3), so review time can shrink but not
 - **Worker killed:** the event is reclaimed and the workflow resumes from the first missing step.
   An action left in `sending` is looked up before any retry. Tested in the interrupted and
   lost-confirmation cases.
-- **Phoenix down:** tracing errors are swallowed; spans are dropped.
+- **MLflow down or unreachable:** tracing errors are swallowed and the client fails fast; spans are dropped. Tested: the run and a chat question completed with MLflow unreachable.
 
 ## Operational records
 
@@ -236,7 +236,7 @@ What is recorded to reconstruct a run and detect problems, all in `loans.db`:
 | Model and snapshot versions | `risk_scores.model_version`, `snapshots.hash`, `recommendations.snapshot_hash`, `kev_judgments.snapshot_hash` |
 | Token counts and durations | `audit_log` details of every LLM and Kev call (`input_tokens`, `output_tokens`, `images`, `duration_seconds`, `attempt`) |
 | Step timing | `audit_log` `step finished` rows (start, end, duration) |
-| Trace id (when tracing is on) | `audit_log.trace_id`, matching Phoenix |
+| Trace id (when tracing is on) | `audit_log.trace_id`, matching MLflow |
 | Process starts | "worker started", "dashboard started" rows |
 
 The Operations page reads these to show the monitor, the errors and the run timeline.

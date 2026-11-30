@@ -531,6 +531,12 @@ def main():
                                                        default=str))
             (out / "cases.md").write_text(markdown_cases(cases, meta), encoding="utf-8")
             print(f"\nWrote {out / 'cases.md'} and cases.json")
+            try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+                sys.path.insert(0, str(ROOT))
+                from tracing import log_result_file
+                log_result_file("run_cases", out / "cases.json")
+            except Exception:  # noqa: BLE001
+                pass
     finally:
         # Windows can't delete an SQLite file that is still open, so close every connection
         # first; report (rather than silently skip) anything that still can't be removed.

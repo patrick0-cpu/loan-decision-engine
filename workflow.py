@@ -310,7 +310,8 @@ def continue_application(app_id: int, *, engine, scorer, model: Optional[str] = 
     import tracing
     from db import current_run_id
     with _run(), tracing.span("workflow run", "CHAIN", run_id=current_run_id(),
-                              application_id=app_id) as sp:
+                              application_id=app_id,
+                              **{"input.value": f"application {app_id}, run {current_run_id()}"}) as sp:
         result = _continue(app_id, engine=engine, scorer=scorer, model=model, use_llm=use_llm,
                            progress=progress)
         sp.set(status=result.status, steps_run=result.steps_run)

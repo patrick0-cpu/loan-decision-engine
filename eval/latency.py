@@ -107,6 +107,12 @@ def main():
     res = ROOT / "eval" / "results" / date
     res.mkdir(parents=True, exist_ok=True)
     (res / f"latency_{args.label}.json").write_text(json.dumps(out, indent=1))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("latency", res / f"latency_{args.label}.json")
+    except Exception:  # noqa: BLE001
+        pass
     print(json.dumps(out, indent=1))
 
 

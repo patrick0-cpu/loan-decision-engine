@@ -113,6 +113,12 @@ def main():
     (out / "query_eval.json").write_text(json.dumps({"date": date, "model": model, "accuracy":
                                                     f"{n_ok}/{len(results)}", "results": results},
                                                    indent=1, default=str))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("query_eval", out / "query_eval.json")
+    except Exception:  # noqa: BLE001
+        pass
     lines = [f"# query_data accuracy ({date}, {model})", "",
              f"**{n_ok} of {len(results)} correct.** A question is correct when the rows its "
              "query_data call returned equal the expected rows from the question's SQL.", "",

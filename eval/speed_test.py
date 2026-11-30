@@ -143,6 +143,12 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "speed_test.json").write_text(json.dumps({"date": date, "summary": summary, "cases": results},
                                                     indent=1, default=str))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("speed_test", out / "speed_test.json")
+    except Exception:  # noqa: BLE001
+        pass
     lines = [f"# Speed test: Kev vs Qwen, decision step only ({date})", "",
              f"Same {len(results)} snapshots; one untimed warm-up call per model first.", "",
              "| Mode | Model | Median s per application | Slowest s | Calls |", "|---|---|---|---|---|",

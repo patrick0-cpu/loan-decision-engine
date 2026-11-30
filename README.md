@@ -58,8 +58,9 @@ Add these images under `docs/` (not included yet):
 - **Data questions in the assistant (`query_data`):** the model fills a query spec of enums;
   code builds parameterized SQL on a read-only connection and shows the reading, a table and a
   chart.
-- **Tracing (optional):** local Phoenix traces of every run, step, LLM and Kev call, tool call and
-  outbox send, matched to the audit log by trace id.
+- **Tracing (optional):** local MLflow traces of every run, step, school-server, Kev and d1 call,
+  chat tool call and outbox send, matched to the audit log by trace id; evaluation scripts
+  log their results as MLflow runs.
 - **Officer review queue:** recommendations, flags, documents with tamper check, extracted fields
   the officer can confirm or correct, **Re-run checks** after a correction, and the decision form.
 - **Re-run checks:** after confirming or correcting an extracted field, the officer reruns steps
@@ -817,15 +818,21 @@ known answers (`eval/query_questions.json`): see "query_data accuracy" under Eva
   `MODEL_DRIVER:<term>` codes and the general reasons), checked again in step 8; Kev's reason
   codes come from the same list by construction (Q2 asks only about applicable codes).
 
-**Tracing (optional, local).** With `PHOENIX_ENABLED=true`, `tracing.py` sends OpenTelemetry
-spans to a local Phoenix server (`python -m phoenix.server.main serve`, http://localhost:6006):
-a root CHAIN span per workflow run (`run_id`, application id), a CHAIN span per step, an LLM span
-per `llm.chat` call (model, purpose, text messages, token counts, attempt, error) and per Kev
-request, AGENT spans for the A-tools Coordinator and the assistant, TOOL spans for every tool call
-and every outbox send. Each audit row written inside a span stores its `trace_id`, so a Phoenix
-trace and the official audit log can be matched. Off by default (a no-op tracer); spans never
-carry the API key, headers or page images; any tracing error is swallowed, so tracing can't break
-the app. `audit_log` stays the official record.
+**Tracing (optional, local).** With `MLFLOW_ENABLED=true`, `tracing.py` records MLflow traces in a
+local store (`MLFLOW_TRACKING_URI`, default `sqlite:///mlflow/mlflow.db`, git-ignored), experiment
+`loan_system`, and the supervisor starts the MLflow UI (http://localhost:5000, `MLFLOW_PORT`): a
+trace per workflow run (its root span carries the `run_id` and the application id), a CHAIN span
+per step, an LLM span per school-server call (model, purpose, text messages, token counts,
+attempt, error), per Kev request and per d1 request, AGENT spans for the assistant and the
+A-tools Coordinator, and TOOL spans for every chat tool call and every outbox send. Each audit row
+written inside a span stores its `trace_id`, so a trace and the official audit log can be matched.
+The evaluation scripts log their results as MLflow runs (parameters, numeric results as metrics,
+the result file as an artifact). Off by default (a no-op); spans never carry the API key, headers
+or images; any tracing error is swallowed and an unreachable MLflow fails fast, so tracing can't
+break the app. `audit_log` stays the official record. Tested off (no trace id written), on (the
+run's trace read back with all its step, Kev and d1 spans, its id equal to the audit rows'; no
+key, header or image in any span), with MLflow unreachable (the run and a chat question
+completed), and in the UI (the experiment's traces listed).
 
 ## Architecture
 
@@ -848,7 +855,7 @@ flowchart LR
       SM["state_machine.py"]
     end
     KEV[("Kev 4B · llama.cpp<br/>localhost:8000")]:::local
-    PHX[("Phoenix (optional)<br/>localhost:6006 · traces")]:::local
+    PHX[("MLflow (optional)<br/>localhost:5000 · traces, eval runs")]:::local
     subgraph STATE["State and logs (SQLite, WAL)"]
       DB[("loans.db: applications, documents, fields, flags,<br/>risk_scores, snapshots, recommendations, kev_judgments,<br/>officer_reviews, approvals, outbox, events, controls")]
       AUD[("audit_log · append-only<br/>run_id, tokens, trace_id")]
@@ -899,7 +906,7 @@ dashboard records events and never performs an external action (rule 16); the wo
 events and carries out approved actions. State lives in `loans.db` (every result, event,
 approval and outbox action), applicant files in `uploads/`, and the record of what happened in
 `audit_log` (append-only). The receiver keeps its own `receiver.db`, which nothing else reads.
-Kev and Phoenix run locally; the only service outside the team's computer is the school LLM
+Kev, d1 and MLflow run locally; the only service outside the team's computer is the school LLM
 server. Dashed orange: simulated (the receiver, the inbox webhook, plus the synthetic dataset and
 generated documents); dotted grey: planned, not built.
 
@@ -944,7 +951,7 @@ loan_system/
 ├── operating_cost.py   Live review time and chat cost for the Operations page (from audit_log)
 ├── timeline.py, timeline_chart.py   The run timeline
 ├── llm.py              The one client for the school LLM server (Ollama API)
-├── tracing.py          Optional Phoenix tracing (no-op unless PHOENIX_ENABLED=true)
+├── tracing.py          Optional MLflow tracing (no-op unless MLFLOW_ENABLED=true)
 ├── assistant.py, query.py           The chat assistant and query_data
 ├── documents.py        Document storage (uploads/<application_id>/), SHA-256, page rendering
 ├── receiver/           Simulated external systems (notice service, core banking), own receiver.db
@@ -1411,7 +1418,7 @@ prices with sources, latency and reliability, operational records):
 | **Kev 4B as the only official decision mode**; Qwen Mode A and the tool-calling Coordinator kept for evaluation | Kev was 15 times faster on the decision step (median 2.9 s vs 43.4 s) and runs locally; the team's rule makes the faster mode official |
 | **Kev orders the review queue within rule tiers**, with aging and a rule fallback | Urgent work comes first by rule; among equals, conflicting or delay-sensitive cases come first; no case waits forever |
 | **`query_data`** replaces `portfolio_stats` | The assistant can answer many more data questions while the model still never writes SQL |
-| **Run ids, token counts, optional Phoenix tracing** | Any run can be reconstructed and its cost measured; traces match audit rows by trace id |
+| **Run ids, token counts, optional tracing** (MLflow since Milestone 4) | Any run can be reconstructed and its cost measured; traces match audit rows by trace id |
 | **New samples S21 to S25** (other layouts, photo-like images); the originals unchanged and committed | The extraction chain had to be tested beyond one clean layout without invalidating earlier results |
 
 ## Design decision records
@@ -1531,10 +1538,9 @@ worker, the dashboard still records events; they wait in the Operations page's "
 Its effects are shown on the Operations page; faults for tests are set in code
 (`receiver.set_faults(fail_next=…, delay_seconds=…, lose_confirmation_next=…)`).
 
-**Phoenix (optional).** `python run.py start --trace` starts it (data in `phoenix_data/`,
-git-ignored) and starts the dashboard and the worker with tracing on; traces appear at
-http://localhost:6006 under the project `loan_system`. By hand: `python -m phoenix.server.main
-serve`, then `PHOENIX_ENABLED=true` in `.env`. Leave it `false` to run without tracing.
+**MLflow (optional).** Set `MLFLOW_ENABLED=true` in `.env`; `python run.py` then starts the MLflow
+UI (http://localhost:5000) and every process records traces in the local store (`mlflow/`,
+git-ignored). Leave it `false` to run without tracing.
 
 **Tests and evaluation** (each works on a copy of `loans.db` and a fresh `receiver.db`; the real
 files only get read):
@@ -1561,7 +1567,7 @@ the chat assistant is unavailable.
 72, `REVIEW_DEADLINE_HOURS` 48, `SECOND_APPROVAL_ABOVE` 25000, `RECEIVER_MAX_ATTEMPTS` 3,
 `EXTRACTION_MODE` hybrid (or `no_llm`), `DECISION_MODE` kev (the only official value),
 `KEV_BASE_URL` http://localhost:8000, `KEV_ATTENTION_THRESHOLD` 0.7,
-`DUE_SOON_HOURS` 4, `WAITING_WARN_SHARE` 0.75, `PHOENIX_ENABLED` false. Every `*_HOURS` duration
+`DUE_SOON_HOURS` 4, `WAITING_WARN_SHARE` 0.75, `MLFLOW_ENABLED` false. Every `*_HOURS` duration
 can be overridden with `*_MINUTES` or `*_SECONDS` for tests.
 
 `make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
@@ -1571,7 +1577,7 @@ income mismatch) and `answer_key.json`; `--only-new` writes S21 onward and
 run counts as interrupted.
 
 `loans.db`, `receiver.db`, `.env`, `models/`, `models_experiments/`, `uploads/`, `inbox/`,
-Phoenix data and any CSV are git-ignored; everyone who clones the project loads the data and
+`staging/`, `reports/`, the MLflow store and any CSV are git-ignored; everyone who clones the project loads the data and
 trains the model themselves. `samples/` (fictional documents marked SAMPLE) is committed.
 
 ## Responsible use
@@ -1593,7 +1599,7 @@ trains the model themselves. `samples/` (fictional documents marked SAMPLE) is c
 - **The LLM never produces a number and never decides.** Numbers come from extraction, the
   calculator, the rules or the model; recommendations are suggestions.
 - Applicant documents and data go only to the configured school server and the local Kev
-  service; Phoenix, when enabled, runs locally and receives no document images or keys.
+  and d1 services; MLflow, when enabled, runs locally and records no document images or keys.
 
 ## Next steps
 
@@ -1633,7 +1639,7 @@ model variant c, the LLM layer, interrupted-run recovery, invalid-output retries
 the evaluation script. Phase 3 (Milestone 3): run ids and token logging, the state machine, the
 simulated receiver, events and the worker, human oversight with approvals, the outbox, the
 Milestone 3 cases and the Operations page, the extraction chain and consistency checks, the
-decision modes with Kev as the official mode, Kev queue priority, `query_data`, optional Phoenix
+decision modes with Kev as the official mode, Kev queue priority, `query_data`, optional
 tracing, the Part K comparisons, and the production and cost write-up
 ([`docs/production.md`](docs/production.md)).
 

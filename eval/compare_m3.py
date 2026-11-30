@@ -245,6 +245,12 @@ def main():
     old = json.loads((out / "compare_m3.json").read_text()) if (out / "compare_m3.json").exists() else {}
     old.update(report)
     (out / "compare_m3.json").write_text(json.dumps(old, indent=1, default=str))
+    try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
+        sys.path.insert(0, str(ROOT))
+        from tracing import log_result_file
+        log_result_file("compare_m3", out / "compare_m3.json")
+    except Exception:  # noqa: BLE001
+        pass
     report = old
     lines = [f"# Phase 3 comparisons ({date})", "", f"LLM: `{report['model']}`; Kev: Kev 4B (local).", ""]
     if "extraction" in report:

@@ -27,7 +27,8 @@ DEFAULTS = {
     "WAITING_WARN_SHARE": "0.75",
     "WORKER_POLL_SECONDS": "2",
     "EVENT_CLAIM_TIMEOUT_MINUTES": "15",   # an event stuck in processing is reclaimed after this
-    "PHOENIX_ENABLED": "false",
+    "MLFLOW_ENABLED": "false",
+    "MLFLOW_PORT": "5000",
 }
 
 
