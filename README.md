@@ -20,22 +20,6 @@ it hold the roles it needs; an **emergency stop** halts every external action at
 
 ---
 
-## Screenshots
-
-Add these images under `docs/` (not included yet):
-
-| File | Shows |
-|---|---|
-| `docs/home.png` | Home page with the assistant panel |
-| `docs/portfolio-insights.png` | Portfolio overview, Borrower insights tab |
-| `docs/model-shapes.png` | Model page: calibration and a shape function |
-| `docs/score-workflow.png` | Score an applicant: the workflow progress display |
-| `docs/review-queue.png` | Officer review queue with recommendations and the waterfall |
-| `docs/audit-log.png` | Audit log page |
-| `docs/login-hidden.png`, `docs/login-visible.png` | The login page, password hidden (`∅`) and visible (`O`) |
-| `docs/home-logo.png` | Home with the ⚛ logo |
-| `docs/chat-narrow.png`, `docs/chat-wide.png` | The chat panel dragged to two widths |
-
 ## Features
 
 - **Document Reader (extraction chain):** per document, the PDF text layer (pdfplumber), or
@@ -86,8 +70,8 @@ Add these images under `docs/` (not included yet):
   approval bound to the exact content and an expiry; large loans need a senior officer too.
 - **Safe external actions:** an outbox with idempotency keys, lookup before retry, and escalation
   after repeated failures, against a simulated notice service and core banking system.
-- **Operations page:** a monitor of the work waiting for people (colors from fixed thresholds,
-  text markers, click-through to the matching cases), interventions (cancel, pause and resume
+- **Operations page:** a monitor of the work waiting for people (fixed thresholds in code,
+  click-through to the matching cases), interventions (cancel, pause and resume
   sending, retry), and a run timeline of every step, call, event, approval and action.
 - **Interrupted runs:** a run that stops partway (closed browser, crash, lost server) shows up
   on the review page with **Resume** (continue from the first missing step; finished steps are
@@ -534,12 +518,10 @@ approvals can no longer be executed.
 
 ## Sign-in and roles
 
-Every page requires a signed-in user; until then the dashboard shows only the login page, with
-no sidebar. Its elements are in one centered column: the password visibility button on top (a single symbol, `∅` while
-the password is hidden, the default, and `O` while it is visible), the user name, the password
-(each box shows its name as a placeholder) and the sign-in button. A wrong user name or password gives one message, "user name or password
-is wrong", never which of the two. After `SESSION_IDLE_MINUTES` (30) without activity the
-session ends and the login page returns. The navigation shows the signed-in name and role with
+Every page requires a signed-in user; until then the dashboard shows only the login page (user
+name, password, hidden by default with a button to show it, and sign-in). A wrong user name or
+password gives one message, "user name or password is wrong", never which of the two. After `SESSION_IDLE_MINUTES` (30) without activity the
+session ends and the login page returns. The signed-in name and role are shown with
 **Sign out**. The role is read again from `users` on every page, so a role change or a
 deactivation takes effect at the next click.
 
@@ -734,19 +716,17 @@ less than `DUE_SOON_HOURS`), Oldest waiting (h), Median waiting (h), Done today,
 Needs attention (Kev priority scores at or above `KEV_ATTENTION_THRESHOLD`; hidden until Kev
 scores exist). Every value is a count or a time computed by `monitor.py`.
 
-Cell colors show importance, not size, from fixed thresholds in code:
+Cells are marked as a warning or as urgent from fixed thresholds in code:
 
-| Column | Amber | Red |
+| Column | Warning | Urgent |
 |---|---|---|
 | Overdue | | > 0 |
 | Due soon | > 0 | |
 | Oldest waiting (h) | at `WAITING_WARN_SHARE` (0.75) of the review deadline | at the review deadline |
 | Failed | | > 0 |
 | Needs attention | > 0 | |
-| Open, Median waiting, Done today | neutral | neutral |
 
-Every colored cell also carries a text marker ("!" or "overdue"), so color is never the only
-signal; numbers are right-aligned with tabular figures. Clicking a cell lists only the cases it
+Clicking a cell lists only the cases it
 counts (clicking a row name lists all of the row's cases), in the queue order, with the action
 needed, why, due in, waiting, recommendation and role; the list says "ordered by Kev" or
 "ordered by rules". Clicking a case opens it on page 4, whose queue uses the same order: there is
@@ -782,36 +762,31 @@ median is shown. Gender and age are never given to Kev or the risk model. The vi
 database copy with 600 generated waiting cases whose gender and age come from `historical_loans`
 rows and whose waits are spread over 0 to 96 hours (twice the review deadline): female (283) and
 male (317), and the age bands under 25 (215) and 25 to 34 (312), show medians; 35 to 49 (67) and
-50+ (6) are dropped ([screenshot](docs/fairness_of_waiting_test.png)). The test also found and
-fixed a display bug: a dropped group showed "nan" instead of "(fewer than 100 cases)".
-
-![Fairness of waiting, test on a database copy with 600 generated cases](docs/fairness_of_waiting_test.png)
+50+ (6) are dropped. The test also found and fixed a bug: a dropped group showed "nan" instead
+of "(fewer than 100 cases)".
 
 **Run timeline.** Choose an application and one of its runs (or all runs, with the restarts
 between them): every step (start, end, duration, status), every LLM and Kev call (purpose,
 model, duration, input and output tokens, attempt, error), events (received, processed,
 duplicate or rejected), state transitions with the event that caused them, approvals (who, role,
 decision, content hash, expiry, used or expired), and outbox actions with their attempts and
-lookups, as a table and a horizontal chart (bars for durations, markers for events and
-decisions; failures red, escalations orange). It is read only from existing records:
+lookups, as a table and a timeline chart. It is read only from existing records:
 `step finished` audit rows (added in this phase) give step start and end.
 
 The timelines of two Milestone 3 test cases, exported by `eval/run_m3_cases.py`:
 
 - **Lost confirmation** ([full run](docs/timeline_lost_confirmation.png),
   [review and execution](docs/timeline_lost_confirmation_actions.png)): the booking is sent,
-  the confirmation is lost (red marker), the worker is killed and restarted, looks the key up,
+  the confirmation is lost, the worker is killed and restarted, looks the key up,
   finds the booking and confirms it; the case completes with one loan.
 - **Pending review survives a restart** ([full run](docs/timeline_pending_review_restart.png),
   [review and execution](docs/timeline_pending_review_restart_actions.png)): the case waits in
-  review, the worker and the dashboard are stopped and started again (restart markers), and the
+  review, the worker and the dashboard are stopped and started again, and the
   approval made afterwards executes once.
-
-![Run timeline of the lost confirmation case, review and execution](docs/timeline_lost_confirmation_actions.png)
 
 ## Emergency stop
 
-A red **Emergency stop** button on the Operations page and in the navigation, for `admin` and
+An **Emergency stop** control on the Operations page and in the navigation, for `admin` and
 `senior_officer`, and `python workers.py emergency-stop` from a second terminal on the system's
 computer. It records a control event that the supervisor and the worker apply at once (whichever
 claims it first, within a second): the control `emergency_stop` is set, with who stopped it and
@@ -824,7 +799,7 @@ While it is on:
   current one; running workers finish or release their current step, so nothing is lost: waiting
   applications stay pending events;
 - the **page 3 form and the bulk intake's Start** are disabled (and refused in code);
-- **every page shows a red banner** with who stopped it and when.
+- **every page shows a banner** with who stopped it and when.
 
 Officers can still read every page and record decisions; approved actions simply wait. **Resume**
 (administrators only, with a typed reason) clears it; the waiting work then continues. A resume
@@ -873,7 +848,7 @@ that feed a calculation; its scores choose the recommendation, rank the reason c
 the queue. If the top two Q1 probabilities are within 0.2, the gatekeeper marks the case
 `KEV_UNCERTAIN`. The `kev_scores_wide` view turns the keywords into columns, one row per
 application (its latest snapshot); a new keyword becomes a new column with no table change. Page 4
-shows a case's scores from that view (amber with "!" where a score asks for attention).
+shows a case's scores from that view, marking those that ask for attention.
 
 **Mode A, Qwen with the case summary (evaluation only).** One `llm.chat` call,
 thinking on, no tools, a JSON schema with consistency findings (each citing snapshot field
@@ -938,19 +913,14 @@ flags, then time waiting). Kev never receives gender or age (the summary doesn't
 
 **The chat panel.** The assistant sits in a panel on the right of every page; it stays in view
 while the page scrolls, and the conversation is kept when the user changes page (Streamlit's
-session state is shared across the pages of one browser session). Its **width** is set by
-dragging its left border (a small script in the dashboard's own page sets both columns' widths;
-nothing is loaded from outside), from 240 px to 70% of the page; the width is kept in the
-browser's local storage, so it is the same on every page and after a reload. The **input box
-is inside the chat window**, under the messages.
+session state is shared across the pages of one browser session).
 
-- **Model chips:** above the input, one chip per school-server model that can use tools, found
+- **Model choice:** one choice per school-server model that can use tools, found
   from the server itself: each model in `/api/tags`, its `capabilities` from `/api/show`
   (`tools`); a model that reports no capabilities counts only if one test tool call returns a
   valid call; embedding models are skipped. The result is cached with its date
-  (`.run/chat_models.json`) and refreshed at startup. Each chip is a short uppercase label in its
-  own color with a thin border of that color; the selected one is filled. A dot marks models
-  loaded on the server right now (`/api/ps`). The default is `qwen3.5:35b`; the choice applies to
+  (`.run/chat_models.json`) and refreshed at startup; models loaded on the server right now
+  (`/api/ps`) are marked. The default is `qwen3.5:35b`; the choice applies to
   the chat and the review tool only (the vision fallback stays on Qwen). Thinking is requested
   only from models that report the `thinking` capability. Every chat call logs the model used.
 - **Model loading:** while the chosen model isn't loaded on the server, the panel says "Model
@@ -962,11 +932,6 @@ is inside the chat window**, under the messages.
   concurrent and didn't when sequential, and the answer was the same.
 - **Tools used:** under each answer, the model that answered and each tool it used: its name,
   what it was asked (shortened), how long it took, and whether it succeeded.
-- **Identifiers in Courier New:** application, event, run, worker and trace ids, snapshot and
-  content hashes, idempotency keys and sample ids show in Courier New: inline as code, and in the
-  read-only tables that list them (bulk intake, workers, approvals, outbox, receiver, recent
-  errors, run timeline), which render as HTML for that reason. Tables you select rows in (the
-  monitor's case list, page 4's queue) and the audit log stay interactive grids, drawn in one font.
 
 **Assistant chat tools** (the panel on every page)
 
@@ -989,7 +954,7 @@ failures and retries; Kev's recommendations and how often officers agreed (first
 approve and deny recommendations); events waiting; model cost (logged tokens × the OpenRouter
 provider range in `eval/prices/`); and officer cost (decisions × the 10-minute estimate of
 `docs/production.md` × the BLS wage). Gender appears only in groups of at least 100. The chat model
-(Qwen by default, or the chip chosen) writes only the text around the facts table; every number
+(Qwen by default, or the model chosen) writes only the text around the facts table; every number
 in that text must be in the facts (one retry quoting the stray numbers, then the text is marked).
 Tested on the nine Milestone 3 case databases: every fact equal to an independent query on the
 copy, and every number in the text found in the facts.
@@ -1208,9 +1173,9 @@ loan_system/                 the repository
 ├── samples/             Fictional sample documents marked SAMPLE (committed)
 ├── test_profiles/       doc_check/: five test applications for the document check; injection/: four
 │                        applications hiding an instruction, for the content guard (committed)
-├── docs/                production.md, benchmarks.md, timeline images, screenshots
+├── docs/                production.md, benchmarks.md, run timeline images
 ├── models/, models_experiments/, uploads/, inbox/, staging/, reports/, mlflow/, .run/   (git-ignored)
-└── requirements.txt, requirements-dev.txt (Playwright, for screenshots), .env.example
+└── requirements.txt, requirements-dev.txt (Playwright, for the dashboard checks), .env.example
 ```
 
 **Simulated receiver.** `receiver/` stands for two outside systems, a notice service and a core
@@ -1690,11 +1655,7 @@ prices with sources, latency and reliability, operational records):
 | **Control 2, authorization at execution**: the approvers' roles read from `users`, two different users above `SECOND_APPROVAL_ABOVE`, outbox status `blocked`, `AUTHORIZATION_FAILED` and escalation | One person could give both approvals, and a booked loan can't be undone (Milestone 4's second top risk) |
 | **Above the limit a senior officer's approval no longer counts as both**: the first approval, whoever gives it, waits for a second from a different user | Separation of duties: two people for every large loan |
 | **The emergency stop** (Operations, navigation, `python workers.py emergency-stop`) and Resume (administrator, with a reason) | Milestone 4 asks how to stop the system quickly; one press halts every external action and every new application without losing work |
-| **Benchmark graph removed** (`docs/benchmarks.png`); the latency table and the price list stay | The user's choice |
-| **Chat panel width set by dragging its left border**, kept across pages; the input box inside the chat window | The user's choice; Streamlit has no resizable columns, so a small script in the dashboard's own page resizes them |
-| **Login page centered, without the sidebar** | The user's choice |
-| **Home page:** the ⚛ logo next to the title; the "model loaded" message removed (the terminal log of `run.py` keeps the school server's warm-up status) | The user's choice |
-| **Kept as they were:** `LLM_KEEP_ALIVE=10m`, `WORKERS_LIMIT=auto`, the identifier grids in Streamlit's grid font; **Playwright** moved into `requirements-dev.txt` | Settled by the user after Phase 4 |
+| **Kept as they were:** `LLM_KEEP_ALIVE=10m`, `WORKERS_LIMIT=auto`; **Playwright** moved into `requirements-dev.txt` | Settled by the user after Phase 4 |
 
 ## What changed since Milestone 3
 
@@ -1705,7 +1666,7 @@ prices with sources, latency and reliability, operational records):
 | **Shadow mode removed** | Kev is the only official mode; the shadow Qwen call cost 3 to 9 times the official model operations per shadowed case and a median 42 s of worker time, and Kev's safeguards (uncertain or unavailable marking, critical flags, validation, the officer's decision) stay |
 | **A worker swarm**: one permanent worker and one application worker per application in progress, within a limit set from the computer's resources, with a suggested number from Kev's slots and share | Applications no longer wait for each other behind one worker; the limit keeps the computer responsive |
 | **Bulk intake** on page 3 with a staged queue and Start | Many applications can be checked before anything is processed, run with a chosen number of workers, and run again to compare |
-| **The chat panel** with tools run at the same time, a tools-used list, model chips and identifiers in Courier New | Answers needing several tools come faster; the officer sees what the assistant did and with which model |
+| **The chat panel** with tools run at the same time, a tools-used list and a choice of model | Answers needing several tools come faster; the officer sees what the assistant did and with which model |
 | **The review tool** (`create_review`) | A progress review whose numbers all come from code, with the model writing only the text around them |
 | **The d1 document check, confirmed by code** | A wrong document, someone else's document or an unreadable page is caught before the rules, without trusting a model alone |
 | **MLflow replaces Phoenix** | One local tool for traces and for the evaluation scripts' results |
@@ -1903,7 +1864,7 @@ the chat assistant is unavailable.
 | `LLM_VERIFY_SSL` | `false` | `false` turns the certificate check off for the school server's session only |
 | `KEV_ATTENTION_THRESHOLD` | 0.7 | A case "needs attention" when a Kev priority score reaches this |
 | `DUE_SOON_HOURS` | 4 | A deadline closer than this counts as "due soon" |
-| `WAITING_WARN_SHARE` | 0.75 | Oldest waiting time turns amber at this share of the review deadline |
+| `WAITING_WARN_SHARE` | 0.75 | Oldest waiting time is marked as a warning at this share of the review deadline |
 | `MLFLOW_ENABLED` | `false` | Tracing to a local MLflow |
 | `MLFLOW_PORT` | 5000 | Local MLflow UI |
 
@@ -1980,7 +1941,7 @@ decision modes with Kev as the official mode, Kev queue priority, `query_data`, 
 tracing, the Part K comparisons, and the production and cost write-up
 ([`docs/production.md`](docs/production.md)). Phase 4 (before Milestone 4): the supervisor
 (`run.py`) with startup logs and one Ctrl+C, `keep_alive` and the warm-up, shadow mode removed,
-the worker swarm and bulk intake, the chat panel (concurrent tools, tools used, model chips), the
+the worker swarm and bulk intake, the chat panel (concurrent tools, tools used, model choice), the
 review tool, the d1 document check, MLflow tracing, and the model benchmarks
 ([`docs/benchmarks.md`](docs/benchmarks.md)).
 
