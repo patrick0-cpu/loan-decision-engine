@@ -537,7 +537,7 @@ approvals can no longer be executed.
 Every page requires a signed-in user; until then the dashboard shows only the login page, with
 no sidebar. Its elements are in one centered column: the password visibility button on top (a single symbol, `∅` while
 the password is hidden, the default, and `O` while it is visible), the user name, the password
-and the sign-in button. A wrong user name or password gives one message, "user name or password
+(each box shows its name as a placeholder) and the sign-in button. A wrong user name or password gives one message, "user name or password
 is wrong", never which of the two. After `SESSION_IDLE_MINUTES` (30) without activity the
 session ends and the login page returns. The navigation shows the signed-in name and role with
 **Sign out**. The role is read again from `users` on every page, so a role change or a

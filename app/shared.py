@@ -694,7 +694,7 @@ LOGIN_CSS = """
 div.st-key-pw-eye button { padding: 0 !important; min-height: 0 !important; line-height: 1 !important; }
 div.st-key-pw-eye button p { font-size: 150px !important; line-height: 1 !important; }
 div.st-key-login-user input, div.st-key-login-pw input { font-size: 20px !important; }
-div.st-key-login-user label p, div.st-key-login-pw label p { font-size: 20px !important; }
+div.st-key-login-user input::placeholder, div.st-key-login-pw input::placeholder { font-size: 20px !important; }
 div.st-key-login-pw button { display: none !important; }  /* the one visibility control is the ∅/O button */
 /* the login page: no sidebar, everything centered */
 section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
@@ -703,7 +703,6 @@ div.st-key-login-box { max-width: 420px; margin: 8vh auto 0 auto; text-align: ce
 div.st-key-login-box [data-testid="stElementContainer"], div.st-key-login-box .stButton,
 div.st-key-login-box [data-testid="stButton"] { display: flex; justify-content: center; width: 100% !important; }
 div.st-key-login-box [data-testid="stTextInput"] { width: 100%; }
-div.st-key-login-box label { display: flex; justify-content: center; width: 100%; }
 div.st-key-login-box input { text-align: center; }
 div.st-key-login-box [data-testid="stAlert"] { width: 100%; text-align: center; }
 </style>
@@ -778,8 +777,10 @@ def login_page() -> None:
                      help="Show or hide the password"):
             st.session_state["pw_visible"] = not visible
             st.rerun()
-        name = st.text_input("User name", key="login-user")
-        password = st.text_input("Password", key="login-pw", type="default" if visible else "password")
+        name = st.text_input("User name", key="login-user", placeholder="User name",
+                             label_visibility="collapsed")
+        password = st.text_input("Password", key="login-pw", placeholder="Password",
+                                 type="default" if visible else "password", label_visibility="collapsed")
         if st.button("Sign in", type="primary", key="login-go"):
             with _S(engine()) as s:
                 u = auth.sign_in(s, name, password)
