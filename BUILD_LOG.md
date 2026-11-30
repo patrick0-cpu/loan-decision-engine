@@ -214,3 +214,66 @@ part that needs it.
   Playwright in `requirements-dev.txt`).
 - Problems: none.
 
+### G. Final checks — ⚠️ Done with issues
+- Test: Milestone 3 cases `eval/run_m3_cases.py`, acting as `officer.test` and `senior.test`: 9 of
+  9 pass (`eval/results/2026-11-30/m3_cases.md`). Milestone 2 cases `eval/run_cases.py`: 6 of 6
+  (`cases.md`). The document check (Phase 4 F3), `python eval/run_controls.py doc-check`: all 10
+  slots of T1 to T5 as in `expected.json`, no `UNTRUSTED_CONTENT` (`doc_check_regression.md`). All
+  7 pages render after the sign-in (`eval/screenshots.py`, 0 exceptions). All 5 mermaid diagrams
+  (4 in the README, 1 in `docs/production.md`) render with mermaid 11.4.1 in headless Chrome.
+  `python run.py` on a copy: every component `[success]`, then Ctrl+Break: exit 0, "everything
+  run.py started is stopped", the dashboard's port free. `.env` is not tracked and
+  `git log --all -- .env` prints nothing; the admin password and the three test passwords are in
+  no tracked file, the index or any commit (`git grep`, `git log -S`); the API key in no tracked
+  file. The README names neither the build log nor `docs/archive/` nor the instructions file.
+  Real `receiver.db`: 0 processed requests. Real `loans.db`: every table as before except `users`
+  (the administrator) and `audit_log` rows #16 to #18.
+- Changes: `README.md` (Milestone 3 test cases), `eval/run_controls.py` (`doc-check`),
+  `eval/results/2026-11-30/` (`m3_cases`, `cases`, `doc_check_regression`), the four timeline
+  images in `docs/` (re-exported by the Milestone 3 run).
+- README sections changed: Evaluation (Milestone 3 test cases, Milestone 4 control tests).
+- Decisions: the restart case now reports "dashboard started ×7, worker started ×7" (Phase 4: ×2):
+  each case copies the real `loans.db`, which now holds 5 rows of each from earlier runs, plus the
+  case's 2. Not a regression; the case's checks are unchanged.
+- Problems: the real `loans.db` has one row beyond "the administrator and its startup audit
+  rows": `audit_log` #17, "signed out" for admin, written by my debug script that ran without a
+  database copy (see A3). It can't be removed (append-only, rule 6, and stop condition 3), so this
+  step is ⚠️. While writing this entry a script of mine appended an old scratch file's text to the
+  log; the log was restored from its last commit before this entry was added.
+
+## Summary
+
+| Part | Step | Status | Test result |
+|---|---|---|---|
+| A | A1 Users and roles | ✅ Done | admin created once; test users in copies only; sign-in right and wrong |
+| A | A2 The login page | ✅ Done | button `∅`/`O` and hidden/visible as specified; 150 px and 20 px; one wrong-credentials message; idle timeout |
+| A | A3 The role comes from the sign-in | ✅ Done | 14 of 14 checks; each role sees only its controls; passwords found 0 times |
+| B | B1–B2 The content guard | ✅ Done | see B3 |
+| B | B3 Content guard test | ✅ Done | 4 of 4 blocked (instruction in 0 model inputs, `refer`); 26 of 26 normal unchanged; chat name removed |
+| C | C1 Authorization at execution | ✅ Done | see C2 |
+| C | C2 Authorization test | ✅ Done | 3 blocked cases: 0 loans, `blocked`, `AUTHORIZATION_FAILED`; normal: exactly 1 loan |
+| D | Emergency stop | ✅ Done | 0 sends and no new worker while stopped; banner; senior resume refused; after Resume 1 loan, 5 processed |
+| E | Interface changes | ✅ Done | 7 pages render; screenshots; width control kept across pages |
+| F | README and records | ✅ Done | all sections written; no placeholder |
+| G | Final checks | ⚠️ Done with issues | M3 9 of 9, M2 6 of 6, doc check 10 of 10, diagrams 5 of 5, run.py clean; one stray audit row in the real `loans.db` |
+
+## Waiting for the user
+
+1. **One stray row in the real `loans.db`:** `audit_log` #17 ("signed out", user admin, reason
+   "Your account is no longer active.", 2026-11-30 20:08 UTC) was written by my debug script that
+   ran once without a database copy; #16 ("dashboard started") and #18 ("user created", the
+   administrator) came with it and match a first dashboard start. `audit_log` is append-only, so
+   nothing was removed. Decide whether to keep it (it is harmless and recorded here) or to restore
+   `loans.db` from a backup taken before 2026-11-30 20:08 UTC.
+2. **Role table details chosen by me** (A1): loan officers may submit applications; the
+   Operations interventions are for senior officers and administrators; the worker controls only
+   for administrators; viewers may chat but can't create a review. Confirm or adjust `auth.CAN`.
+3. **Chat width:** a narrow/medium/wide control at the top of the panel instead of dragging its
+   edge (Streamlit can't drag a column edge reliably). Confirm this is acceptable.
+4. **"Model loaded" message:** the one removed from Home was the green "Model … loaded (test AUC
+   …)" line (the school server's warm-up status was never shown on Home). Confirm this was the
+   message meant.
+5. **Large loans:** a senior officer's approval no longer counts as both above
+   `SECOND_APPROVAL_ABOVE`; every booking above it needs two different users. Confirm.
+6. **A browser reload signs the user out** (the session lives in Streamlit's session state);
+   sidebar navigation keeps it.

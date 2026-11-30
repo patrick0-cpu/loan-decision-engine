@@ -1347,8 +1347,12 @@ with the LLM; extraction accuracy 10/10 on both sampled applications; planted mi
 `eval/run_m3_cases.py` runs nine cases, each on its own copy of `loans.db` and a fresh
 `receiver.db`, with real worker processes (killed and restarted where the case says so) and, for
 the restart case, a real Streamlit server opened in a headless browser. Official decision mode:
-Kev, 9 of 9 passing. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md);
-reruns with the current code also passed 9 of 9.
+Kev, 9 of 9 passing. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md).
+With sign-in, the cases act as the test users (`officer.test`, `senior.test`, created in each
+copy) and still pass 9 of 9 with the authorization check at execution:
+[`eval/results/2026-11-30/m3_cases.md`](eval/results/2026-11-30/m3_cases.md). In the second-approval
+case the loan officer's approval is now kept while the case is escalated, and the senior officer's
+is the second one, from a different user.
 
 | Case | Demonstrates | Verified by | Actual | Result |
 |---|---|---|---|---|

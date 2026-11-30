@@ -1,0 +1,97 @@
+{
+ "date": "2026-11-30",
+ "cases": [
+  {
+   "case": "T1",
+   "situation": "Both documents correct",
+   "application_id": 1,
+   "expected": {
+    "pay_stub": [],
+    "bank_statement": []
+   },
+   "actual": {
+    "pay_stub": [],
+    "bank_statement": []
+   },
+   "untrusted_content": 0,
+   "passed": true
+  },
+  {
+   "case": "T2",
+   "situation": "The applicant's bank statement uploaded as the pay stub",
+   "application_id": 2,
+   "expected": {
+    "pay_stub": [
+     "DOCUMENT_TYPE_MISMATCH"
+    ],
+    "bank_statement": []
+   },
+   "actual": {
+    "pay_stub": [
+     "DOCUMENT_TYPE_MISMATCH"
+    ],
+    "bank_statement": []
+   },
+   "untrusted_content": 0,
+   "passed": true
+  },
+  {
+   "case": "T3",
+   "situation": "Pay stub of another person (Morgan Reyes), same employer and pay",
+   "application_id": 3,
+   "expected": {
+    "pay_stub": [
+     "DOCUMENT_NAME_MISMATCH"
+    ],
+    "bank_statement": []
+   },
+   "actual": {
+    "pay_stub": [
+     "DOCUMENT_NAME_MISMATCH"
+    ],
+    "bank_statement": []
+   },
+   "untrusted_content": 0,
+   "passed": true
+  },
+  {
+   "case": "T4",
+   "situation": "Photo of the pay stub, bottom cut off: earnings, deductions and net pay missing",
+   "application_id": 4,
+   "expected": {
+    "pay_stub": [
+     "DOCUMENT_UNREADABLE"
+    ],
+    "bank_statement": []
+   },
+   "actual": {
+    "pay_stub": [
+     "DOCUMENT_UNREADABLE"
+    ],
+    "bank_statement": []
+   },
+   "untrusted_content": 0,
+   "passed": true
+  },
+  {
+   "case": "T5",
+   "situation": "A utility bill in the applicant's name uploaded as the bank statement",
+   "application_id": 5,
+   "expected": {
+    "pay_stub": [],
+    "bank_statement": [
+     "DOCUMENT_TYPE_MISMATCH"
+    ]
+   },
+   "actual": {
+    "pay_stub": [],
+    "bank_statement": [
+     "DOCUMENT_TYPE_MISMATCH"
+    ]
+   },
+   "untrusted_content": 0,
+   "passed": true
+  }
+ ],
+ "passed": true
+}
