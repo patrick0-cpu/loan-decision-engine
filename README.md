@@ -34,7 +34,7 @@ Add these images under `docs/` (not included yet):
 | `docs/audit-log.png` | Audit log page |
 | `docs/login-hidden.png`, `docs/login-visible.png` | The login page, password hidden (`∅`) and visible (`O`) |
 | `docs/home-logo.png` | Home with the ⚛ logo |
-| `docs/chat-narrow.png`, `docs/chat-wide.png` | The chat panel at two widths |
+| `docs/chat-narrow.png`, `docs/chat-wide.png` | The chat panel dragged to two widths |
 
 ## Features
 
@@ -534,8 +534,8 @@ approvals can no longer be executed.
 
 ## Sign-in and roles
 
-Every page requires a signed-in user; until then the dashboard shows only the login page. Its
-elements are in one column: the password visibility button on top (a single symbol, `∅` while
+Every page requires a signed-in user; until then the dashboard shows only the login page, with
+no sidebar. Its elements are in one centered column: the password visibility button on top (a single symbol, `∅` while
 the password is hidden, the default, and `O` while it is visible), the user name, the password
 and the sign-in button. A wrong user name or password gives one message, "user name or password
 is wrong", never which of the two. After `SESSION_IDLE_MINUTES` (30) without activity the
@@ -938,7 +938,11 @@ flags, then time waiting). Kev never receives gender or age (the summary doesn't
 
 **The chat panel.** The assistant sits in a panel on the right of every page; it stays in view
 while the page scrolls, and the conversation is kept when the user changes page (Streamlit's
-session state is shared across the pages of one browser session).
+session state is shared across the pages of one browser session). Its **width** is set by
+dragging its left border (a small script in the dashboard's own page sets both columns' widths;
+nothing is loaded from outside), from 240 px to 70% of the page; the width is kept in the
+browser's local storage, so it is the same on every page and after a reload. The **input box
+is inside the chat window**, under the messages.
 
 - **Model chips:** above the input, one chip per school-server model that can use tools, found
   from the server itself: each model in `/api/tags`, its `capabilities` from `/api/show`
@@ -1687,7 +1691,8 @@ prices with sources, latency and reliability, operational records):
 | **Above the limit a senior officer's approval no longer counts as both**: the first approval, whoever gives it, waits for a second from a different user | Separation of duties: two people for every large loan |
 | **The emergency stop** (Operations, navigation, `python workers.py emergency-stop`) and Resume (administrator, with a reason) | Milestone 4 asks how to stop the system quickly; one press halts every external action and every new application without losing work |
 | **Benchmark graph removed** (`docs/benchmarks.png`); the latency table and the price list stay | The user's choice |
-| **Chat panel width** (narrow, medium, wide), kept across pages | The user's choice; Streamlit has no reliable drag handle for a column edge, so the panel gets a width control at its top |
+| **Chat panel width set by dragging its left border**, kept across pages; the input box inside the chat window | The user's choice; Streamlit has no resizable columns, so a small script in the dashboard's own page resizes them |
+| **Login page centered, without the sidebar** | The user's choice |
 | **Home page:** the ⚛ logo next to the title; the "model loaded" message removed (the terminal log of `run.py` keeps the school server's warm-up status) | The user's choice |
 | **Kept as they were:** `LLM_KEEP_ALIVE=10m`, `WORKERS_LIMIT=auto`, the identifier grids in Streamlit's grid font; **Playwright** moved into `requirements-dev.txt` | Settled by the user after Phase 4 |
 

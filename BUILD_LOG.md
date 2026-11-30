@@ -241,6 +241,25 @@ part that needs it.
   step is ⚠️. While writing this entry a script of mine appended an old scratch file's text to the
   log; the log was restored from its last commit before this entry was added.
 
+### E2. Interface follow-up (user request) — ✅ Done
+- Request: center everything on the login page; no sidebar there; resize the chat panel by
+  dragging its border; the chat input box inside the chat window.
+- Test: `python eval/screenshots.py`: the login page centered with no sidebar
+  (`docs/login-hidden.png`, `docs/login-visible.png`); the border dragged to 300 px and 620 px
+  (measured 300 and 620), and 620 px on all 7 pages after the page changes; 0 page errors;
+  `python eval/run_controls.py sign-in` still 14 of 14.
+- Changes: `app/shared.py` (login CSS and a centered container; `CHAT_RESIZE_JS` and
+  `chat_resize_handle()`; the width control removed; the chat input in a bordered window with the
+  messages), `eval/screenshots.py` (drags the border).
+- README sections changed: Sign-in and roles, The chat panel (Decision modes section),
+  Screenshots, What changed since Phase 4.
+- Decisions: the drag handle is a script injected through `components.html` that runs in the
+  dashboard's own window (no outside resource, so rule 15 holds); it sets the two columns' flex
+  widths, between 240 px and 70% of the row, and keeps the width in the browser's localStorage
+  (so it also survives a reload, unlike the session). On screens under 640 px wide Streamlit's
+  stacked layout is left alone.
+- Problems: none.
+
 ## Summary
 
 | Part | Step | Status | Test result |
@@ -254,6 +273,7 @@ part that needs it.
 | C | C2 Authorization test | ✅ Done | 3 blocked cases: 0 loans, `blocked`, `AUTHORIZATION_FAILED`; normal: exactly 1 loan |
 | D | Emergency stop | ✅ Done | 0 sends and no new worker while stopped; banner; senior resume refused; after Resume 1 loan, 5 processed |
 | E | Interface changes | ✅ Done | 7 pages render; screenshots; width control kept across pages |
+| E | E2 Interface follow-up | ✅ Done | login centered without sidebar; border dragged to 300 and 620 px, kept on 7 pages; chat input in the window |
 | F | README and records | ✅ Done | all sections written; no placeholder |
 | G | Final checks | ⚠️ Done with issues | M3 9 of 9, M2 6 of 6, doc check 10 of 10, diagrams 5 of 5, run.py clean; one stray audit row in the real `loans.db` |
 
@@ -268,8 +288,8 @@ part that needs it.
 2. **Role table details chosen by me** (A1): loan officers may submit applications; the
    Operations interventions are for senior officers and administrators; the worker controls only
    for administrators; viewers may chat but can't create a review. Confirm or adjust `auth.CAN`.
-3. **Chat width:** a narrow/medium/wide control at the top of the panel instead of dragging its
-   edge (Streamlit can't drag a column edge reliably). Confirm this is acceptable.
+3. **Chat width:** now set by dragging the panel's left border (E2); the width is kept in the
+   browser's local storage.
 4. **"Model loaded" message:** the one removed from Home was the green "Model … loaded (test AUC
    …)" line (the school server's warm-up status was never shown on Home). Confirm this was the
    message meant.

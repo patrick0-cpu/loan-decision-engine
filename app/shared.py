@@ -696,6 +696,16 @@ div.st-key-pw-eye button p { font-size: 150px !important; line-height: 1 !import
 div.st-key-login-user input, div.st-key-login-pw input { font-size: 20px !important; }
 div.st-key-login-user label p, div.st-key-login-pw label p { font-size: 20px !important; }
 div.st-key-login-pw button { display: none !important; }  /* the one visibility control is the ∅/O button */
+/* the login page: no sidebar, everything centered */
+section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"], [data-testid="stSidebarNav"] { display: none !important; }
+div.st-key-login-box { max-width: 420px; margin: 8vh auto 0 auto; text-align: center; }
+div.st-key-login-box [data-testid="stElementContainer"], div.st-key-login-box .stButton,
+div.st-key-login-box [data-testid="stButton"] { display: flex; justify-content: center; width: 100% !important; }
+div.st-key-login-box [data-testid="stTextInput"] { width: 100%; }
+div.st-key-login-box label { display: flex; justify-content: center; width: 100%; }
+div.st-key-login-box input { text-align: center; }
+div.st-key-login-box [data-testid="stAlert"] { width: 100%; text-align: center; }
 </style>
 """
 WRONG = "user name or password is wrong"
@@ -754,14 +764,13 @@ def sign_out(reason: str = "") -> None:
 
 
 def login_page() -> None:
-    """One column, in order: the password visibility button (∅ hidden, O visible), the user
-    name, the password, the sign-in button."""
+    """One centered column, in order: the password visibility button (∅ hidden, O visible), the
+    user name, the password, the sign-in button. The sidebar is hidden until the sign-in."""
     from sqlalchemy.orm import Session as _S
     from loan_system import auth
     auth.ensure_admin(engine())
     st.markdown(LOGIN_CSS, unsafe_allow_html=True)
-    _, col, _ = st.columns([1, 1.2, 1])
-    with col:
+    with st.container(key="login-box"):
         if notice := st.session_state.pop("login_notice", None):
             st.info(notice)
         visible = st.session_state.get("pw_visible", False)
@@ -856,29 +865,100 @@ def html_escape(x) -> str:
     return _h.escape(str(x))
 
 
-CHAT_WIDTHS = {"narrow": [3.4, 1], "medium": [2.2, 1], "wide": [1.4, 1]}
+# The chat panel's left border is a drag handle. Streamlit has no resizable columns, so a small
+# script in the page (run in the dashboard's own window, nothing is loaded from outside) sets the
+# two columns' widths while the border is dragged, and keeps the width in the browser's
+# localStorage, so it stays the same on every page and after a reload.
+CHAT_RESIZE_JS = r"""
+<script>
+(function () {
+  const w = window.parent;
+  if (w.__loanChatResize) { w.__loanChatResize(); return; }
+  const doc = w.document;
+  const KEY = "loanChatPanelWidth", MIN = 240;
+  const style = doc.createElement("style");
+  style.textContent = `
+    .loan-chat-col { position: relative; }
+    .loan-chat-handle { position: absolute; top: 0; bottom: 0; left: -9px; width: 10px; cursor: col-resize;
+      z-index: 50; border-left: 2px solid transparent; }
+    .loan-chat-handle:hover, .loan-chat-handle.drag { border-left: 2px solid rgba(42,120,214,.7); }
+    .loan-chat-handle::after { content: ""; position: absolute; top: 45%; left: 1px; width: 4px; height: 44px;
+      border-radius: 3px; background: rgba(137,135,129,.55); }`;
+  doc.head.appendChild(style);
+  function cols() {
+    const panel = doc.querySelector("div.st-key-chat-panel");
+    const col = panel && panel.closest('[data-testid="stColumn"]');
+    const row = col && col.parentElement;
+    const main = row && Array.from(row.children).find(c => c !== col && c.matches('[data-testid="stColumn"]'));
+    return col && main ? { col, main, row } : null;
+  }
+  function apply(width) {
+    const c = cols();
+    if (!c || w.innerWidth < 640) return;
+    const max = Math.max(MIN, c.row.getBoundingClientRect().width * 0.7);
+    const px = Math.round(Math.min(Math.max(width, MIN), max));
+    c.col.style.flex = `0 0 ${px}px`; c.col.style.width = `${px}px`; c.col.style.maxWidth = `${px}px`;
+    c.main.style.flex = "1 1 0"; c.main.style.minWidth = "0";
+  }
+  function saved() { try { return parseFloat(w.localStorage.getItem(KEY)); } catch (e) { return NaN; } }
+  function ensure() {
+    const c = cols();
+    if (!c) return;
+    c.col.classList.add("loan-chat-col");
+    if (!c.col.querySelector(":scope > .loan-chat-handle")) {
+      const h = doc.createElement("div");
+      h.className = "loan-chat-handle";
+      h.title = "Drag to resize the assistant panel";
+      h.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        const right = c.col.getBoundingClientRect().right;
+        h.classList.add("drag"); doc.body.style.userSelect = "none"; doc.body.style.cursor = "col-resize";
+        const move = (ev) => apply(right - ev.clientX);
+        const up = () => {
+          h.classList.remove("drag"); doc.body.style.userSelect = ""; doc.body.style.cursor = "";
+          doc.removeEventListener("mousemove", move); doc.removeEventListener("mouseup", up);
+          const now = cols();
+          if (now) { try { w.localStorage.setItem(KEY, String(now.col.getBoundingClientRect().width)); } catch (e) {} }
+        };
+        doc.addEventListener("mousemove", move); doc.addEventListener("mouseup", up);
+      });
+      c.col.appendChild(h);
+    }
+    const s = saved();
+    if (!isNaN(s) && Math.abs(c.col.getBoundingClientRect().width - s) > 2) apply(s);
+  }
+  w.__loanChatResize = ensure;
+  new w.MutationObserver(() => ensure()).observe(doc.body, { childList: true, subtree: true });
+  w.addEventListener("resize", () => { const s = saved(); if (!isNaN(s)) apply(s); });
+  ensure();
+})();
+</script>
+"""
+
+
+def chat_resize_handle() -> None:
+    import streamlit.components.v1 as components
+    st.markdown("<style>div.st-key-chat-resize{height:0;overflow:hidden;margin:0}"
+                "div.st-key-chat-resize iframe{height:0 !important}</style>", unsafe_allow_html=True)
+    with st.container(key="chat-resize"):
+        components.html(CHAT_RESIZE_JS, height=0)
 
 
 def page_layout():
     """Sign-in first, then the page: content on the left and the assistant panel on the right.
     The panel renders first, so it still shows when the page calls st.stop() later; it is sticky,
-    so it stays in view while the page scrolls. Its width (narrow, medium, wide) is chosen at the
-    top of the panel and kept, like the conversation, in st.session_state across pages. On narrow
-    screens Streamlit stacks the columns, which puts the panel below the content."""
+    so it stays in view while the page scrolls. Its width is set by dragging its left border and
+    kept (in the browser) on every page. On narrow screens Streamlit stacks the columns, which
+    puts the panel below the content."""
     u = require_login()
     sidebar_user(u)
     if msg := st.session_state.pop("estop_message", None):
         st.warning(msg)
-    width = st.session_state.get("chat_width", "medium")
-    main, side = st.columns(CHAT_WIDTHS.get(width, CHAT_WIDTHS["medium"]), gap="medium")
+    main, side = st.columns([2.2, 1], gap="medium")
     with side:
         with st.container(key="chat-panel"):
-            picked = st.segmented_control("Panel width", list(CHAT_WIDTHS), default=width,
-                                          key="chat-width-pick", label_visibility="collapsed")
-            if picked and picked != width:
-                st.session_state["chat_width"] = picked
-                st.rerun()
             chat_panel()
+        chat_resize_handle()
     main.__enter__()  # everything the page draws after this call goes into the left column
     emergency_banner()
     return main
@@ -1040,7 +1120,10 @@ def chat_panel():
     if app_id is not None:
         st.caption(f"Context: application `#{app_id}`")
     history = st.session_state.setdefault("chat_history", [])
-    box = st.container(height=420)
+    window = st.container(border=True, key="chat-window")   # the messages and the input box
+    with window:
+        box = st.container(height=400, border=False)
+        question = st.chat_input("Ask about the data or an application", key="chat-input")
     with box:
         for turn in history:
             with st.chat_message(turn["role"]):
@@ -1054,7 +1137,6 @@ def chat_panel():
                 if turn["role"] == "assistant":
                     show_tools_used(turn)
     chosen = model_chips()
-    question = st.chat_input("Ask about the data or an application", key="chat-input")
     if st.button("Clear chat", key="chat-clear"):
         st.session_state["chat_history"] = []
         st.rerun()

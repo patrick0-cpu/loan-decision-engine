@@ -5,7 +5,7 @@
 Starts Streamlit on a spare port with a copy of loans.db, then with Playwright and the installed
 Chrome: the login page (password hidden, then visible with a placeholder text typed, never a real
 password), signs in as the administrator (password read from .env, typed into the hidden field),
-Home with the logo, and the chat panel at two widths. Also renders every page once signed in and
+Home with the logo, and the chat panel dragged to two widths. Also renders every page once signed in and
 reports any page error. Images go to docs/.
 """
 import os
@@ -82,11 +82,20 @@ def main():
             time.sleep(4)
             page.screenshot(path=str(ROOT / "docs" / "home-logo.png"))
             widths = {}
-            for width in ("narrow", "wide"):
-                page.get_by_role("radio", name=width).or_(page.get_by_role("button", name=width)).first.click()
-                time.sleep(4)
+            handle = page.locator(".loan-chat-handle").first
+            handle.wait_for(timeout=30_000)
+            for width, target in (("narrow", 300), ("wide", 620)):
+                hb = handle.bounding_box()
+                col = page.locator(".loan-chat-col").first.bounding_box()
+                x0, y0 = hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2
+                page.mouse.move(x0, y0)
+                page.mouse.down()
+                page.mouse.move(col["x"] + col["width"] - target, y0, steps=12)   # drag the border
+                page.mouse.up()
+                page.mouse.move(5, 900)
+                time.sleep(2)
                 page.screenshot(path=str(ROOT / "docs" / f"chat-{width}.png"))
-                box = page.locator(".st-key-chat-panel").first.bounding_box()
+                box = page.locator(".loan-chat-col").first.bounding_box()
                 widths[width] = round(box["width"]) if box else None
             report["chat_panel_px"] = widths
             # the width is kept across pages, and every page renders signed in (sidebar links keep the session)
@@ -97,7 +106,7 @@ def main():
             for name in PAGES[1:] + [""]:
                 page.locator("[data-testid='stSidebarNav'] a").get_by_text(labels[name], exact=True).click()
                 time.sleep(8)
-                box = page.locator(".st-key-chat-panel").first.bounding_box()
+                box = page.locator(".loan-chat-col").first.bounding_box()
                 active = round(box["width"]) if box else None
                 errors[labels[name]] = {"exceptions": page.locator("[data-testid='stException']").count(),
                                         "login_shown": page.get_by_role("button", name="Sign in", exact=True).count(),
