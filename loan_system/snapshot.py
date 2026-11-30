@@ -39,15 +39,20 @@ def facts(session: Session, app: Application, scorer=None) -> dict[str, Any]:
             if old.exists():
                 from loan_system.risk_scorer import RiskScorer
                 baseline = RiskScorer(old, check_features=False).baseline_log_odds
+    from loan_system import guard
+    removed = guard.removed_fields(app)   # fields the content guard keeps out of model inputs
     documents = {}
     for d in sorted(app.documents, key=lambda d: d.id):
+        gone = removed.get(d.doc_type, set())
         documents[d.doc_type] = {
-            name: {"value": f.field_value, "page": f.source_page, "method": f.method,
+            name: {"value": _guarded(name, f.field_value, gone), "page": f.source_page, "method": f.method,
                    "needs_review": bool(f.needs_review), "verified_by_human": bool(f.verified_by_human)}
             for name, f in d.latest_fields().items()}
     return {
         "application_id": app.id,
-        "applicant": {"applicant_id": app.applicant_id, "name": app.applicant.full_name},
+        "applicant": {"applicant_id": app.applicant_id,
+                      "name": guard.REMOVED if "full_name" in removed.get("form", set())
+                      else guard.clean(app.applicant.full_name)},
         "loan": {"amount": app.loan_amount, "intent": app.loan_intent,
                  "interest_rate": app.interest_rate, "term_months": app.term_months},
         "form": {k: v for k, v in form.items() if k != "full_name"},
@@ -56,7 +61,7 @@ def facts(session: Session, app: Application, scorer=None) -> dict[str, Any]:
         "calculations": [{"metric": c.metric, "value": c.value, "assumptions": c.assumptions}
                          for c in app.current_calculations],
         "flags": [{"code": f.code, "source": f.source, "severity": f.severity,
-                   "evidence": f.evidence} for f in app.current_flags],
+                   "evidence": _flag_evidence(f)} for f in app.current_flags],
         "risk": None if score is None else {
             "model_version": score.model_version,
             "default_probability": score.default_probability,
@@ -67,6 +72,36 @@ def facts(session: Session, app: Application, scorer=None) -> dict[str, Any]:
         },
         "rule_limits": dict(RULES),
     }
+
+
+def _guarded(name: str, value, removed: set):
+    """A document field as model inputs see it: free text the guard removed (or that fails its
+    checks) is replaced; numbers, dates and periods are unchanged."""
+    from loan_system import guard
+    if not isinstance(value, str):
+        return value
+    if name == "transactions":
+        try:
+            rows = json.loads(value or "[]")
+        except ValueError:
+            return guard.REMOVED
+        for i, r in enumerate(rows if isinstance(rows, list) else []):
+            if isinstance(r, dict) and isinstance(r.get("description"), str):
+                if f"transactions[{i}].description" in removed or guard.value_problems(r["description"]):
+                    r["description"] = guard.REMOVED
+        return json.dumps(rows)
+    return guard.REMOVED if name in removed else guard.clean(value)
+
+
+def _flag_evidence(f) -> dict:
+    """Flag evidence for the snapshot. An UNTRUSTED_CONTENT flag keeps only the document, pages
+    and kinds: its excerpts are for the officer, never for a model."""
+    from loan_system import guard
+    ev = dict(f.evidence or {})
+    if f.code == guard.CODE:
+        return {"document": ev.get("document"), "kinds": ev.get("kinds"),
+                "pages": sorted({h.get("page") for h in ev.get("hits") or [] if h.get("page")})}
+    return guard.clean_tool_result(ev)
 
 
 def build(session: Session, app: Application, scorer=None) -> Snapshot:

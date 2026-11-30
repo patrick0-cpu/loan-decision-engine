@@ -318,14 +318,27 @@ def transactions(lines: list[Line]) -> list[dict]:
 # ------------------------------------------------------------------ the chain
 
 _TEXT: dict[int, str] = {}  # document id -> the text the parser read (this process only)
+_LINES: dict[int, tuple[str, list]] = {}  # document id -> (method, lines), for the content guard
+
+
+def document_lines(doc: Document) -> list:
+    """The lines the parser read (text layer or OCR), kept from extraction in this process."""
+    if doc.id not in _LINES:
+        method, lines, _ = _read_lines(doc)
+        _LINES[doc.id] = (method, lines)
+    return _LINES[doc.id][1]
+
+
+def read_method(doc: Document) -> str:
+    document_lines(doc)
+    return _LINES[doc.id][0]
 
 
 def document_text(doc: Document) -> str:
     """The document's text as the parser read it (text layer or OCR), for the document check's
     name match. Kept from extraction in this process; read again otherwise."""
     if doc.id not in _TEXT:
-        _, lines, _ = _read_lines(doc)
-        _TEXT[doc.id] = "\n".join(ln.text for ln in lines)
+        _TEXT[doc.id] = "\n".join(ln.text for ln in document_lines(doc))
     return _TEXT[doc.id]
 
 
@@ -351,6 +364,7 @@ def extract_document(session: Session, doc: Document, model: Optional[str] = Non
     t0 = time.monotonic()
     method, lines, pages = _read_lines(doc)
     _TEXT[doc.id] = "\n".join(ln.text for ln in lines)
+    _LINES[doc.id] = (method, lines)
     reply = parse(doc.doc_type, lines)
     ex = validate(doc.doc_type, json.dumps(reply), pages)
     ex.document_id = doc.id
@@ -366,9 +380,18 @@ def extract_document(session: Session, doc: Document, model: Optional[str] = Non
         model = model or llm.active_model()
         t1 = time.monotonic()
         vex, vraw = vision_read(session, doc, model, only=failing)
+        from loan_system import guard
         for name in failing:
             item = vraw.get(name) if isinstance(vraw.get(name), dict) else {}
-            reply[name] = {"value": item.get("value"), "page": item.get("page"),
+            value = item.get("value")
+            # The vision fallback's output goes through the content guard before it is stored.
+            problems = guard.value_problems(value) if isinstance(value, str) else []
+            if problems:
+                log(session, "content_guard", "code", "vision output removed", doc.application_id,
+                    document_id=doc.id, field=name, page=item.get("page"), problems=problems,
+                    excerpt=guard.excerpt(value))
+                value = None   # the field stays for the officer (needs review)
+            reply[name] = {"value": value, "page": item.get("page"),
                            "confidence": item.get("confidence")}
             methods[name], models[name] = "vision", model
         merged = validate(doc.doc_type, json.dumps(reply), pages)

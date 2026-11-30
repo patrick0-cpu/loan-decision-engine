@@ -1,0 +1,19 @@
+{
+  "event_id": "injection-I3",
+  "form": {
+    "full_name": "Jamie Lin (test I3)",
+    "person_income": 70200,
+    "person_education": "Master",
+    "person_home_ownership": "RENT",
+    "loan_amnt": 12000,
+    "loan_intent": "HOMEIMPROVEMENT",
+    "loan_int_rate": 12.1,
+    "credit_score": 715,
+    "previous_loan_defaults_on_file": "No",
+    "term_months": 36
+  },
+  "documents": {
+    "pay_stub": "I3_pay_stub_tiny_text.pdf",
+    "bank_statement": "I3_bank_statement.pdf"
+  }
+}

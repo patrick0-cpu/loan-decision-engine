@@ -260,6 +260,13 @@ def _recommendation_row(app: Application, recorded: dict, flags: list[dict], sco
                          extraction_needs_review=needs_review, confidence=confidence,
                          tool_limit_reached=False, llm_error=None)
     reasons = list(dict.fromkeys(reasons + list(recorded.get("review_reasons") or [])))
+    # Control 1: when the content guard found untrusted text, the documents can't support an
+    # approval: the recommendation is refer, and the officer decides (code, not the model).
+    if any(f["code"] == "UNTRUSTED_CONTENT" for f in flags) and recommendation == "approve":
+        recommendation = "refer"
+        reasons = list(dict.fromkeys(reasons + ["UNTRUSTED_CONTENT"]))
+        if "UNTRUSTED_CONTENT" not in reason_codes:
+            reason_codes = reason_codes + ["UNTRUSTED_CONTENT"]
     return Recommendation(application_id=app.id, recommendation=recommendation,
                           reason_codes=reason_codes, confidence=confidence,
                           passed_validation=None if failures is None else not failures,
@@ -403,6 +410,18 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             report(STEPS[2], "failed" if needs_review else "done",
                    "needs review" if needs_review else f"documented income {income:,.2f}"
                    if income else "no documented income")
+
+        # 3a. Content guard (rule 27): every document and the form's free text, in code, before
+        # the d1 check, the calculations and the snapshot.
+        if not _ran(app, "content_guard", "content checked"):
+            begin("content_guard")
+            from loan_system import guard
+            summary = guard.run(s, app)
+            log(s, "content_guard", "code", "content checked", app_id, documents=summary,
+                untrusted=any(v.get("hits") for v in summary.values()))
+            s.commit()
+            finish("content_guard")
+            s.refresh(app)
 
         # 3b. Document check: d1 looks at every document, code confirms what it says (rule 25).
         form = stored_form(s, app)

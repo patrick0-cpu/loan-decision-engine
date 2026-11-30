@@ -21,6 +21,7 @@ from typing import Any, Optional
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from loan_system import guard
 from loan_system import llm
 from loan_system import operating_cost
 from loan_system.db import PROJECT_ROOT, Application, AuditLog, log, utcnow
@@ -181,8 +182,8 @@ def create_review(engine, period: str, model: Optional[str] = None, session: Opt
     model = model or llm.active_model()
     think = llm.capable(model, "thinking")
     messages = [{"role": "system", "content": SYSTEM},
-                {"role": "user", "content": "Facts:\n" + json.dumps(
-                    {k: ("not available" if v is None else v) for k, v in f.items()}, indent=1, default=str)}]
+                {"role": "user", "content": "Facts:\n" + json.dumps(guard.clean_tool_result(
+                    {k: ("not available" if v is None else v) for k, v in f.items()}), indent=1, default=str)}]
     own = session is None
     s = session or Session(engine)
     narrative, unverified, error = "", [], None

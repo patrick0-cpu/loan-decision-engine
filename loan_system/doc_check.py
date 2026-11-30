@@ -121,8 +121,11 @@ def page_images(doc: Document, data: bytes) -> list[str]:
 def ask_page(session: Session, doc: Document, page: int, image: str, full_name: str) -> dict:
     """One d1 request for one page. Logged (actor d1), never the image. Raises D1Unavailable."""
     from loan_system import tracing
-    body = {"state": f"Uploaded as the {SLOT_TEXT[doc.doc_type]} for {full_name}.",
-            "images": [image], "questions": questions(full_name)}
+    from loan_system import guard
+    name = guard.clean(full_name)   # rule 27: the form's name only if the guard lets it through
+    body = {"state": f"Uploaded as the {SLOT_TEXT[doc.doc_type]} for {name}.",
+            "images": [image], "questions": questions(name)}
+    guard.capture("d1", body)
     timeout = float(settings.get("D1_TIMEOUT_SECONDS") or 120)
     error, data, attempt = None, None, 0
     started = time.monotonic()

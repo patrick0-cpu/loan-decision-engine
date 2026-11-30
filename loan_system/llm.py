@@ -303,6 +303,8 @@ def _chat(messages: list[dict], *, purpose: str, step: str = "llm",
     body: dict = {}
     for _connection_try in (1, 2):  # one retry on a timeout or connection error
         try:
+            from loan_system import guard
+            guard.capture("school_server", payload)
             r = _school(cfg).post(f"{cfg['base_url']}/api/chat", json=payload,
                                   headers=_headers(cfg), timeout=timeout or cfg["timeout"])
             if not r.ok:

@@ -69,7 +69,9 @@ def ask(session: Session, *, application_id: int, snapshot_hash: str, purpose: s
 
 def _ask(session, *, application_id, snapshot_hash, purpose, state, questions, step, sp):
     timeout = settings.number("KEV_TIMEOUT_SECONDS")
+    from loan_system import guard
     body = {"state": state, "questions": questions}
+    guard.capture("kev", body)
     error, data, started = None, None, time.monotonic()
     attempt = 0
     for attempt in range(1, MAX_ATTEMPTS + 1):
