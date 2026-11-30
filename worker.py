@@ -1,7 +1,16 @@
 """The worker: applies events and executes approved external actions.
 
-    python worker.py           run continuously (one cycle every WORKER_POLL_SECONDS)
-    python worker.py --once    process everything pending, then exit (for tests)
+    python worker.py                       run continuously, every event type (tests, by hand)
+    python worker.py --once                process everything pending, then exit (tests)
+    python worker.py --role main --id worker-main    the permanent worker (started by run.py)
+    python worker.py --role app --id worker-1        an application worker (started by run.py)
+
+Roles: `main` takes everything that isn't processing an application (timers, the outbox,
+reviewer decisions, approvals, controls) and always runs; `app` takes application events
+(`events.APPLICATION_TYPES`) one at a time and exits when none is left, so the supervisor runs
+one application worker per application in progress. Worker controls (`events.SUPERVISOR_TYPES`)
+are applied by the supervisor, never by a worker. A worker stops between events when its stop
+file exists (`RUN_STOP_FILE`, or `<RUN_STOP_FILE>-<id>` for that worker alone).
 
 Each cycle: reclaim events stuck in `processing` (a worker was killed), pick up inbox files,
 fire due timers (review deadline, approval expiry), apply pending events one at a time, and send
@@ -10,6 +19,7 @@ events.
 """
 import argparse
 import json
+import os
 import shutil
 import sys
 import time
@@ -30,6 +40,19 @@ from oversight import DecisionRefused, apply_decision, apply_notice_approval
 from state_machine import TransitionRejected, transition
 
 WORKER_ACTOR = "code"
+WORKER_ID: Optional[str] = None  # set by main(); stored on every event this worker claims
+
+
+def say(text: str) -> None:
+    """A log line (the supervisor prefixes it with the worker's id and the time)."""
+    print(text, flush=True)
+
+
+def stop_requested() -> bool:
+    base = os.getenv("RUN_STOP_FILE")
+    if not base:
+        return False
+    return Path(base).exists() or (WORKER_ID is not None and Path(f"{base}-{WORKER_ID}").exists())
 
 
 class Rejected(Exception):
@@ -327,22 +350,6 @@ def handle_approval_expired(engine, ev: Event) -> int:
         return app.id
 
 
-def handle_shadow_decision(engine, ev: Event) -> int:
-    """The shadow decision mode, after the case is in review (workflow.shadow_decision)."""
-    from db import run_context
-    from workflow import shadow_decision
-    with Session(engine) as s:
-        app = _app(s, ev)
-        app_id, run_id = app.id, app.current_run_id
-    ok, model = _llm_model()
-    with run_context(run_id):  # the rows belong to the case's run
-        outcome = shadow_decision(app_id, ev.payload["snapshot_hash"], engine=engine, model=model,
-                                  use_llm=ok)
-    if outcome.startswith("skipped: snapshot"):
-        raise Rejected(outcome)
-    return app_id
-
-
 HANDLERS = {
     "application_submitted": handle_application_submitted,
     "review_decision": handle_review_decision,
@@ -357,7 +364,6 @@ HANDLERS = {
     "review_deadline": handle_review_deadline,
     "approval_expired": handle_approval_expired,
     "receiver_confirmation": lambda engine, ev: ev.application_id,  # recorded for the timeline
-    "shadow_decision": handle_shadow_decision,
 }
 
 
@@ -401,14 +407,26 @@ def send_outbox(engine) -> list[tuple[str, str]]:
     return done
 
 
-def cycle(engine, verbose: bool = False) -> dict:
+def _handle(engine, ev: Event, verbose: bool) -> str:
+    if verbose:
+        say(f"claimed event {ev.type} {ev.event_id}")
+    t0 = time.monotonic()
+    result = process(engine, ev)
+    if verbose:
+        say(f"event {ev.type} {ev.event_id}: {result} ({time.monotonic() - t0:.1f} s)")
+    return result
+
+
+def cycle(engine, verbose: bool = False, role: str = "all") -> dict:
+    """One cycle. `all`: every event type except worker controls; `main`: everything except
+    application events and worker controls."""
+    exclude = events.SUPERVISOR_TYPES + (events.APPLICATION_TYPES if role == "main" else ())
     report = {"reclaimed": events.reclaim_stuck(engine), "inbox": ingest_inbox(engine),
               "timers": fire_timers(engine), "events": [], "outbox": []}
-    while (ev := events.claim_next(engine)) is not None:
-        result = process(engine, ev)
+    while not stop_requested() and (
+            ev := events.claim_next(engine, exclude=exclude, worker_id=WORKER_ID)) is not None:
+        result = _handle(engine, ev, verbose)
         report["events"].append((ev.type, ev.event_id, result))
-        if verbose:
-            print(f"  event {ev.type} {ev.event_id}: {result}", flush=True)
     report["outbox"] = send_outbox(engine)
     if verbose:
         for action_id, result in report["outbox"]:
@@ -418,10 +436,29 @@ def cycle(engine, verbose: bool = False) -> dict:
 
 def started(engine, mode: str) -> None:
     """A worker start is recorded, so a run's timeline shows restarts."""
-    import os
     with Session(engine) as s:
-        log(s, "worker", "code", "worker started", None, mode=mode, pid=os.getpid())
+        log(s, "worker", "code", "worker started", None, mode=mode, pid=os.getpid(),
+            worker_id=WORKER_ID)
         s.commit()
+
+
+def run_applications(engine, verbose: bool = True) -> int:
+    """An application worker: take application events one at a time, in order, and exit when
+    none is left (or when asked to stop between events). Returns how many it processed."""
+    done = 0
+    idle_checks = 0
+    while not stop_requested():
+        ev = events.claim_next(engine, only=events.APPLICATION_TYPES, worker_id=WORKER_ID)
+        if ev is None:
+            idle_checks += 1
+            if idle_checks >= 3:  # nothing waiting for about a second: this worker is done
+                break
+            time.sleep(0.4)
+            continue
+        idle_checks = 0
+        _handle(engine, ev, verbose)
+        done += 1
+    return done
 
 
 def run_once(engine=None, verbose: bool = False, max_cycles: int = 10) -> list[dict]:
@@ -458,20 +495,34 @@ def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--once", action="store_true", help="process what's pending and exit")
+    p.add_argument("--role", choices=["all", "main", "app"], default="all")
+    p.add_argument("--id", help="worker id, shown in the logs and stored on claimed events")
     args = p.parse_args()
+    global WORKER_ID
+    WORKER_ID = args.id or (None if args.role == "all" else f"worker-{args.role}-{os.getpid()}")
     engine = open_engine()
     if args.once:
         run_once(engine, verbose=True)
         return
+    if args.role == "app":
+        started(engine, "application")
+        say(f"{WORKER_ID} started (pid {os.getpid()}): application events")
+        n = run_applications(engine)
+        say(f"{WORKER_ID} exits: {n} application event(s) processed, none waiting")
+        return
     poll = settings.number("WORKER_POLL_SECONDS")
-    started(engine, "loop")
-    print(f"Worker running (every {poll:g}s). Ctrl+C to stop.", flush=True)
-    while True:
+    started(engine, "loop" if args.role == "all" else "main")
+    say(f"{WORKER_ID or 'worker'} running (every {poll:g}s, role {args.role}). Ctrl+C to stop.")
+    while not stop_requested():
         try:
-            cycle(engine, verbose=True)
+            cycle(engine, verbose=True, role=args.role)
         except Exception:  # noqa: BLE001 - one bad cycle must not stop the worker
             traceback.print_exc()
-        time.sleep(poll)
+        for _ in range(int(poll * 10)):
+            if stop_requested():
+                break
+            time.sleep(0.1)
+    say(f"{WORKER_ID or 'worker'} stopped")
 
 
 if __name__ == "__main__":

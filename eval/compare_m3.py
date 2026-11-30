@@ -42,7 +42,7 @@ def prepare_copy(work: Path) -> Path:
     dst.close()
     src.close()
     os.environ.update(DATABASE_URL=f"sqlite:///{db.as_posix()}", UPLOADS_DIR=str(work / "uploads"),
-                      DECISION_MODE="kev", SHADOW_MODE="false", EXTRACTION_MODE="hybrid")
+                      DECISION_MODE="kev", EXTRACTION_MODE="hybrid")
     return db
 
 

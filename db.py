@@ -195,7 +195,7 @@ class Application(Base):
 
     @property
     def current_recommendation(self) -> Optional["Recommendation"]:
-        """The official recommendation of the current evaluation (shadow records excluded)."""
+        """The official recommendation of the current evaluation (unofficial records excluded)."""
         rows = [r for r in self._in_run(self.recommendations) if r.official is not False]
         return max(rows, key=lambda r: r.id) if rows else None
 
@@ -317,8 +317,8 @@ class Recommendation(Base):
     review_reasons: Mapped[list[str]] = mapped_column(JSON, default=list)
     explanation: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
-    # Phase 3: which decision mode produced it, whether it is the official one (shadow
-    # records are not), and the snapshot it started from.
+    # Which decision mode produced it, whether it is the official one, and the snapshot it
+    # started from.
     mode: Mapped[Optional[str]] = mapped_column(String(20))
     official: Mapped[Optional[bool]] = mapped_column(Boolean, default=True)
     snapshot_hash: Mapped[Optional[str]] = mapped_column(String(64))
@@ -387,6 +387,7 @@ class Event(Base):
     duplicates: Mapped[int] = mapped_column(Integer, default=0)
     last_duplicate_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime)
     run_id: Mapped[Optional[str]] = _run_col()
+    worker_id: Mapped[Optional[str]] = mapped_column(String(40))  # the worker that claimed it
 
 
 class Snapshot(Base):

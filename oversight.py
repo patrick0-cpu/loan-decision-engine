@@ -303,12 +303,6 @@ def conflicts(app: Application) -> list[str]:
         out.append("Documents inconsistent: " + ", ".join(
             sorted(f.code for f in app.current_flags
                    if f.code == "INCOME_MISMATCH" or f.source in ("pattern", "consistency"))))
-    shadow = [r for r in app._in_run(app.recommendations) if r.official is False]
-    official = app.current_recommendation
-    if shadow and official and shadow[-1].recommendation != official.recommendation:
-        out.append(f"Modes disagree: {official.mode or 'official'} recommends "
-                   f"{official.recommendation}, {shadow[-1].mode or 'shadow'} recommends "
-                   f"{shadow[-1].recommendation}.")
     if any(a.expired_at is not None for a in app.approvals):
         out.append("An earlier approval expired before it was executed.")
     return out

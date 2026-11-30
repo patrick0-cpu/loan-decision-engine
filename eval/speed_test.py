@@ -37,7 +37,6 @@ def prepare_copy(workdir: Path) -> None:
     os.environ["DATABASE_URL"] = f"sqlite:///{(workdir / 'speed.db').as_posix()}"
     os.environ["UPLOADS_DIR"] = str(workdir / "uploads")
     os.environ["DECISION_MODE"] = "kev"
-    os.environ["SHADOW_MODE"] = "false"
 
 
 def stats(xs):

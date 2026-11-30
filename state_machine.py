@@ -37,7 +37,6 @@ TRANSITIONS: list[Rule] = [
     Rule("in_review", "senior_approve", "approved", "a senior officer approves directly (counts as both approvals)"),
     Rule("in_review", "senior_deny", "denied", "a senior officer denies directly"),
     Rule("in_review", "officer_disagrees", "escalated", "the officer's decision differs from the official recommendation"),
-    Rule("in_review", "shadow_disagrees", "escalated", "the shadow decision mode, run after the case entered review, recommends differently and no officer has decided yet"),
     Rule("in_review", "officer_deny", "denied", "the officer denies (reason codes required)"),
     Rule("in_review", "request_info", "pending_applicant", "the officer asks the applicant for more information"),
     Rule("in_review", "rerun_checks", "processing", "an officer reruns steps 3 to 9 after a correction"),

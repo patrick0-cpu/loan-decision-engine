@@ -1,7 +1,10 @@
 """One small client for the school's Ollama-compatible LLM server. Every LLM step uses it.
 
-Rules it enforces (CLAUDE2.md rules 12, 13 and 15):
-- calls go only to LLM_BASE_URL, with temperature 0 and num_ctx from .env;
+Rules it enforces:
+- calls go only to LLM_BASE_URL, with temperature 0, num_ctx from .env, and `keep_alive`
+  (LLM_KEEP_ALIVE, default 10m) so the model stays loaded on the server while the system is used;
+- the certificate is checked unless LLM_VERIFY_SSL=false, which turns the check off for the
+  school server only (every other client in the project verifies);
 - one retry on a timeout or connection error, then a clear LLMError;
 - every call, successful or not, writes an audit_log row with actor "model" (model name,
   purpose, duration, tool calls), never the API key or image contents;
@@ -55,6 +58,8 @@ def settings() -> dict[str, Any]:
         "model_active": (os.getenv("LLM_MODEL_ACTIVE") or os.getenv("LLM_MODEL") or ""),
         "num_ctx": int(os.getenv("LLM_NUM_CTX") or 32768),
         "timeout": float(os.getenv("LLM_TIMEOUT_SECONDS") or 120),
+        "keep_alive": (os.getenv("LLM_KEEP_ALIVE") or "10m").strip(),
+        "verify_ssl": (os.getenv("LLM_VERIFY_SSL") or "true").strip().lower() not in ("0", "false", "no", "off"),
     }
 
 
@@ -67,17 +72,19 @@ _SESSIONS: dict[str, requests.Session] = {}
 
 
 def _school(cfg: dict) -> requests.Session:
-    """The HTTP session for the school server. Its certificate doesn't verify, so certificate
-    checking is turned off for this host only (every other client in the project verifies),
-    and the matching urllib3 warning is silenced only when it names this host."""
+    """The HTTP session for the school server. With LLM_VERIFY_SSL=false (its certificate doesn't
+    verify) certificate checking is turned off for this session only, never globally, and the
+    matching urllib3 warning is silenced only when it names this host."""
     host = urlparse(cfg["base_url"]).hostname or ""
-    if host not in _SESSIONS:
+    key = f"{host}|{cfg['verify_ssl']}"
+    if key not in _SESSIONS:
         session = requests.Session()
-        session.verify = False
-        warnings.filterwarnings("ignore", category=InsecureRequestWarning,
-                                message=rf".*'{re.escape(host)}'.*")
-        _SESSIONS[host] = session
-    return _SESSIONS[host]
+        session.verify = cfg["verify_ssl"]
+        if not cfg["verify_ssl"]:
+            warnings.filterwarnings("ignore", category=InsecureRequestWarning,
+                                    message=rf".*'{re.escape(host)}'.*")
+        _SESSIONS[key] = session
+    return _SESSIONS[key]
 
 
 def _headers(cfg: dict) -> dict:
@@ -106,6 +113,47 @@ def list_models() -> list[str]:
     r = _school(cfg).get(f"{cfg['base_url']}/api/tags", headers=_headers(cfg), timeout=30)
     r.raise_for_status()
     return [m.get("name") for m in r.json().get("models", [])]
+
+
+def loaded_models(timeout: float = 10) -> list[dict]:
+    """The models loaded on the server right now (Ollama GET /api/ps): name, expires_at,
+    size_vram. An empty list when the server doesn't answer."""
+    cfg = settings()
+    try:
+        r = _school(cfg).get(f"{cfg['base_url']}/api/ps", headers=_headers(cfg), timeout=timeout)
+        r.raise_for_status()
+        return [{"name": m.get("name") or m.get("model"), "expires_at": m.get("expires_at"),
+                 "size_vram": m.get("size_vram")} for m in r.json().get("models", [])]
+    except (requests.RequestException, ValueError):
+        return []
+
+
+def is_loaded(model: Optional[str] = None) -> bool:
+    model = model or active_model()
+    return any(m["name"] == model for m in loaded_models())
+
+
+def warm_up(model: Optional[str] = None, timeout: float = 300) -> float:
+    """Load a model with one minimal request (Ollama: /api/generate with no prompt loads it and
+    keeps it for keep_alive). Logged like any call (rule 12). Returns the seconds it took."""
+    cfg = settings()
+    model = model or cfg["model_active"]
+    started = time.monotonic()
+    details: dict[str, Any] = {"model": model, "purpose": "warm-up", "keep_alive": cfg["keep_alive"],
+                               "images": 0}
+    try:
+        r = _school(cfg).post(f"{cfg['base_url']}/api/generate", headers=_headers(cfg), timeout=timeout,
+                              json={"model": model, "keep_alive": cfg["keep_alive"]})
+        r.raise_for_status()
+        body = r.json()
+        details["load_seconds"] = round((body.get("load_duration") or 0) / 1e9, 2)
+    except (requests.RequestException, ValueError) as exc:
+        details["error"] = _clean(f"{type(exc).__name__}: {exc}", cfg)[:300]
+    details["duration_seconds"] = round(time.monotonic() - started, 2)
+    _write_audit(None, None, "llm", "warm-up", details)
+    if "error" in details:
+        raise LLMError(f"warm-up of {model} failed: {details['error']}")
+    return details["duration_seconds"]
 
 
 def encode_image(data: bytes) -> str:
@@ -168,6 +216,7 @@ def _chat(messages: list[dict], *, purpose: str, step: str = "llm",
                 break
     payload: dict[str, Any] = {
         "model": model, "messages": messages, "stream": False, "think": think,
+        "keep_alive": cfg["keep_alive"],
         "options": {"temperature": 0, "num_ctx": cfg["num_ctx"]},
     }
     if schema is not None:

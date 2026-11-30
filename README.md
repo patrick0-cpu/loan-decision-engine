@@ -49,9 +49,9 @@ Add these images under `docs/` (not included yet):
   summary (recommendation, principal reasons, document consistency); code fills the explanation
   from a template and validates every number. Kev was 15 times faster than Qwen on the decision
   step, so it is the only official mode; Qwen on the case summary (Mode A) and the tool-calling
-  Coordinator (A-tools) stay for evaluation and the optional shadow mode.
+  Coordinator (A-tools) stay in the evaluation scripts.
 - **Review Gatekeeper:** marks cases for additional review (critical flags, failed validation,
-  unverified extraction, low confidence, Kev uncertain or unavailable, shadow modes disagreeing).
+  unverified extraction, low confidence, Kev uncertain or unavailable).
   Every case goes to the officer.
 - **Queue priority:** rule tiers first, then Kev's priority scores within a tier, then time
   waiting; rule order when Kev is down. One queue for page 4 and the Operations monitor.
@@ -116,9 +116,6 @@ flowchart TD
   MK --> S10
   ESC["escalated to a senior officer"]:::code --> S10
   PR --> S10["10 · Officer review · in_review<br/>HUMAN · sees the proposed action, evidence, rules, conflicts"]:::human
-  S10 -.->|"shadowed case (SHADOW_MODE=sample: every 10th; true: every case),<br/>after the case is in review: shadow_decision event"| SH["Shadow decision, Mode A (unofficial)<br/>LLM · one call on the case summary · worker"]:::llm
-  SH -.->|"disagrees with Kev and no officer decision yet"| ESC
-  SH -.->|"disagrees, but already decided"| SHR["disagreement recorded on the shadow record only"]:::code
   S10 -->|"no decision within REVIEW_DEADLINE_HOURS"| ESC
   S10 -->|"corrects a field, then Re-run checks (event)"| S3
   S10 -->|"approve (event, bound to the content hash)"| AP{"loan above SECOND_APPROVAL_ABOVE<br/>or the officer disagrees?"}:::code
@@ -142,14 +139,13 @@ flowchart TD
 ```
 
 Legend: blue = code, orange = LLM (school server), purple = Kev 4B (local), green = the EBM,
-lilac = a person, red = an end state. Dotted: only on a shadowed case (`SHADOW_MODE=sample` or
-`true`), which runs after the case is in review, so it never delays it. Recovery of an
+lilac = a person, red = an end state. Recovery of an
 interrupted run (Resume, Mark as stopped) is described under "Run state and recovery".
 
 **How the workflow is controlled.** Steps 1 to 9 run as a fixed sequence in code
 (`workflow.continue_application`) inside the worker, and every branch above is an `if` in code
 with the condition shown. No model chooses what to do next: Kev answers fixed, typed questions
-about the snapshot, and the shadow Qwen call answers one schema; neither can skip a check,
+about the snapshot; it can't skip a check,
 reorder steps or change a result. Lending needs a predictable, auditable order: every application
 passes the same checks in the same order, and the audit log shows exactly which ran. The
 tool-calling Coordinator of Milestone 2, where the model picked tools, is kept only as the
@@ -160,7 +156,7 @@ evaluation variant A-tools (Part K).
 | Branch | Exact condition | Checked by | Outcome |
 |---|---|---|---|
 | Incomplete application | A required document is missing, or a file is not PDF/PNG/JPG by its signature, over 10 MB, or an unreadable PDF | `workflow.start_application`, `documents.save_document` | `stopped_incomplete`, missing items listed; nothing scored |
-| LLM unavailable | `GET /api/tags` fails, or LLM calls are turned off | `llm.available`, `workflow.continue_application` | Only the vision fallback (step 2) and the shadow Mode A are affected: unread fields stay `needs_review`; the official decision (Kev) still runs |
+| LLM unavailable | `GET /api/tags` fails, or LLM calls are turned off | `llm.available`, `workflow.continue_application` | Only the vision fallback (step 2) is affected: unread fields stay `needs_review`; the official decision (Kev) still runs |
 | Connection retry | Timeout or connection error on an LLM or Kev call | `llm.chat`, `kev.ask` | 1 retry; then `LLMError` or `KevUnavailable` (recorded) |
 | Text layer or OCR | A PDF whose every page has at least 40 characters of text uses the text layer; anything else (a scan, a PNG or JPG) is OCR'd | `extraction._read_lines` | `method = text` or `ocr` |
 | Vision fallback | After the parser, a required field is null or fails a step 3 check, `EXTRACTION_MODE=hybrid`, and the LLM answers | `extraction.extract_document` | Qwen vision reads the document; only the failing fields take its values (`method = vision`) |
@@ -170,9 +166,8 @@ evaluation variant A-tools (Part K).
 | Rule flags | The conditions in "Rules and thresholds" | `calculations.check_rules` | Warning or critical flags |
 | Kev unavailable | `KEV_BASE_URL` doesn't answer, times out (`KEV_TIMEOUT_SECONDS`, 1 retry), returns an error, or misses an answer | `kev.ask`, `decision.run_kev` | No recommendation and no Qwen backup: `refer`, `KEV_UNAVAILABLE`; calculations, rules and score saved |
 | Kev uncertain | The top two Q1 probabilities are within 0.2 | `decision.run_kev` | `KEV_UNCERTAIN:<gap>` at the gatekeeper |
-| Shadow disagreement | The case is shadowed (`SHADOW_MODE=true`, or `sample` and its id is a multiple of `SHADOW_SAMPLE_EVERY`), the shadow Mode A call (run by the worker after the case is in review) answers, and it recommends differently from Kev | `workflow.shadow_decision` (`shadow_decision` event) | Still `in_review`: `MODES_DISAGREE:…` on the official record and `in_review → escalated` (`shadow_disagrees`, logged). Already decided or no longer in review: the state is unchanged and the disagreement is recorded on the shadow record only |
 | Validation failed | Schema or reason-code failure, a number not in the snapshot (or Kev's scores), approve with a critical flag or probability ≥ 0.5, or deny with no flags and probability < 0.2 (Mode A gets 1 retry on a schema or reason-code failure) | `validation.validate_recommendation` via `decision._validate` | Recommendation kept visible; `VALIDATION_FAILED: …` |
-| Marked for review | Any critical flag, failed validation, a field needing review, confidence below 0.7, Kev uncertain or unavailable, or a shadow disagreement | `validation.gatekeeper`, `workflow._recommendation_row` | `marked_for_additional_review`, reasons listed; always reviewed by the officer |
+| Marked for review | Any critical flag, failed validation, a field needing review, confidence below 0.7, or Kev uncertain or unavailable | `validation.gatekeeper`, `workflow._recommendation_row` | `marked_for_additional_review`, reasons listed; always reviewed by the officer |
 | Interrupted run | Status neither final nor `in_review`, and no audit row for 15 minutes | `workflow.interrupted_runs` | Listed on page 4 with Resume and Mark as stopped |
 | Resume | Officer clicks Resume (name required) | `workflow.resume` | Continues once from the first missing step |
 | Mark as stopped | Officer clicks Mark as stopped (name required) | `workflow.mark_stopped` | `stopped_incomplete`, reason `INTERRUPTED` |
@@ -190,9 +185,9 @@ evaluation variant A-tools (Part K).
 | 5a Rule and consistency checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. Consistency checks (`consistency.py`): deposits vs stated income, pay frequency vs deposit pattern, employer name across documents; `warning` flags with `source = consistency`. |
 | 6 Risk Scorer | ML | The EBM's default probability and per-term contributions. |
 | 6b Input snapshot | Code | The shared facts of the run (form, documents and fields, calculations, flags, risk score, limits) stored and hashed; `case_summary` renders them as the plain text both decision modes read. |
-| 7 Decision (Kev 4B, mode B) | Kev | One request to the local Kev with typed questions on the case summary: Q1 the recommendation (choice approve, deny, refer), Q2 for each applicable reason (flag codes and top risk drivers) whether it is a principal reason for an adverse decision (0 to 1; the top 4 at or above 0.5 become the reason codes), Q3 whether the documents are consistent about income and about employment. One `kev_judgments` row per keyword. The explanation is a template filled by code. On a shadowed case, Mode A (one Qwen call, thinking on, JSON schema with consistency findings citing snapshot fields) runs later, after the case is in review (step 9), stored as unofficial. |
+| 7 Decision (Kev 4B, mode B) | Kev | One request to the local Kev with typed questions on the case summary: Q1 the recommendation (choice approve, deny, refer), Q2 for each applicable reason (flag codes and top risk drivers) whether it is a principal reason for an adverse decision (0 to 1; the top 4 at or above 0.5 become the reason codes), Q3 whether the documents are consistent about income and about employment. One `kev_judgments` row per keyword. The explanation is a template filled by code. |
 | 8 Output validation | Code | Schema, allowed reason codes, every number in the explanation traced to the snapshot (or Kev's scores), and consistency (no approve with a critical flag or probability ≥ 0.5; no deny with no flags and probability < 0.2). Failures keep the recommendation visible and mark the case `VALIDATION_FAILED`. |
-| 9 Review Gatekeeper | Code | Writes the recommendation rows (`mode`, `official`, `snapshot_hash`), marks the case when any trigger applies, and hands it to the officer (`in_review`). Then Kev scores its queue priority once per snapshot (`conflict`, `delay_risk`; `conflict` reuses Q3 when present). On a shadowed case it then records a `shadow_decision` event (one per case and snapshot); the worker runs Mode A, and a disagreement escalates the case if no officer has decided it yet. |
+| 9 Review Gatekeeper | Code | Writes the recommendation rows (`mode`, `official`, `snapshot_hash`), marks the case when any trigger applies, and hands it to the officer (`in_review`). Then Kev scores its queue priority once per snapshot (`conflict`, `delay_risk`; `conflict` reuses Q3 when present). |
 | 10 Officer review | Human | Confirm or correct extracted fields (`verified_by_human`), optionally **Re-run checks** (steps 3 to 9 again with the corrected values, new rows added, old rows kept, changes logged), then approve, deny (reason codes required) or request information. The decision is recorded in `officer_reviews` and the audit log. |
 
 If Kev is unavailable, the application is still saved with calculations, rule checks and the
@@ -221,7 +216,7 @@ stateDiagram-v2
   processing --> in_review: workflow_complete
   processing --> failed: workflow_failed
   processing --> stopped_incomplete: mark_stopped
-  in_review --> escalated: review_deadline, officer_disagrees, shadow_disagrees
+  in_review --> escalated: review_deadline, officer_disagrees
   in_review --> approved: officer_approve
   in_review --> awaiting_second_approval: officer_approve_needs_second
   in_review --> denied: officer_deny
@@ -278,7 +273,6 @@ states are failures or timeouts that need someone to act.
 | `in_review` | `officer_approve` | `approved` | loan at or below SECOND_APPROVAL_ABOVE and the decision agrees with the recommendation (or it was refer) |
 | `in_review` | `officer_approve_needs_second` | `awaiting_second_approval` | loan above SECOND_APPROVAL_ABOVE |
 | `in_review` | `officer_disagrees` | `escalated` | the officer's decision differs from the official recommendation |
-| `in_review` | `shadow_disagrees` | `escalated` | the shadow decision mode, run after the case entered review, recommends differently and no officer has decided yet |
 | `in_review` | `officer_deny` | `denied` | the officer denies (reason codes required) |
 | `in_review` | `request_info` | `pending_applicant` | the officer asks the applicant for more information |
 | `in_review` | `rerun_checks` | `processing` | an officer reruns steps 3 to 9 after a correction |
@@ -395,8 +389,7 @@ case goes to the senior officer when:
   the senior officer approves too);
 - the officer's decision differs from the official recommendation (approve against a deny, or
   deny against an approve; `refer` leaves the decision open);
-- the review deadline (`REVIEW_DEADLINE_HOURS`) passes;
-- the two decision modes disagree in shadow mode.
+- the review deadline (`REVIEW_DEADLINE_HOURS`) passes.
 
 A loan officer can't decide an escalated case; such an event is rejected.
 
@@ -516,11 +509,6 @@ and output tokens for the calendar month (UTC) at the lowest and highest OpenRou
 for the same model (`eval/prices/`), the same prices as `docs/production.md`. The school server
 itself costs nothing per call.
 
-**Shadow mode** (the safeguard on Kev's recommendations). The shadow view lists every shadowed
-case with Kev's and Qwen's recommendation on the same snapshot, and the agreement rate over the
-sampled cases ("Agreement with Kev", for example 1/2 (50%) in the sampling test). With
-`SHADOW_MODE=sample` (the setting) that is every 10th application.
-
 **Fairness of waiting** (on the Model page, next to the model's fairness report). The median hours
 from entering the review queue to the first officer decision (or until now), by applicant gender
 and age band. A group is shown from 100 cases; a smaller group shows its count and "(fewer than
@@ -585,12 +573,6 @@ sequenceDiagram
     W->>S: refer, KEV_UNAVAILABLE (no Qwen backup)
   end
   W->>K: Queue priority: conflict, delay_risk (once per snapshot)
-  opt Shadowed case (SHADOW_MODE=sample: every 10th id, true: every case), after in_review
-    W->>S: shadow_decision event (one per case and snapshot)
-    W->>Q: Mode A: the case summary, one call, thinking on, JSON schema
-    Q-->>W: Findings citing snapshot fields, recommendation, reason codes, explanation
-    W->>S: unofficial recommendation, and on a disagreement escalated if still in_review
-  end
 ```
 
 **Mode B, Kev 4B (the only official mode).** Kev is a 4-billion-parameter judgment model served
@@ -606,46 +588,20 @@ the queue. If the top two Q1 probabilities are within 0.2, the gatekeeper marks 
 application (its latest snapshot); a new keyword becomes a new column with no table change. Page 4
 shows a case's scores from that view (amber with "!" where a score asks for attention).
 
-**Mode A, Qwen with the case summary (evaluation and shadow only).** One `llm.chat` call,
+**Mode A, Qwen with the case summary (evaluation only).** One `llm.chat` call,
 thinking on, no tools, a JSON schema with consistency findings (each citing snapshot field
 paths from an enum), recommendation, ranked reason codes (an enum of the snapshot's flag codes,
 model drivers and general reasons), explanation and confidence; one retry on a schema or
 reason-code failure. **A-tools** (evaluation only): the Milestone 2 tool-calling Coordinator,
 whose five tools (`get_application`, `run_calculations`, `check_rules`,
-`get_consistency_checks`, `score_risk`) now read the snapshot. Both stay in the code for Part K
-and `SHADOW_MODE`; neither is ever official. Why Kev is the only official mode: the speed test
+`get_consistency_checks`, `score_risk`) now read the snapshot. Both stay in the evaluation
+scripts (Part K); neither is ever official. Why Kev is the only official mode: the speed test
 (below, and the design decision records).
 
-**Sampled shadow mode, the safeguard on Kev's recommendations.** `SHADOW_MODE` takes `false`,
-`true` or `sample`; the setting is `sample` with `SHADOW_SAMPLE_EVERY=10`. On every 10th
-application, chosen by application id (id divisible by 10, so the choice is reproducible), Qwen
-Mode A also runs on the same snapshot and is stored as an unofficial record (`official = false`).
-Kev's record stays the official one. The shadow call runs **after the case is in the review
-queue**, so it never delays a case: the workflow hands the case to `in_review`, records a
-`shadow_decision` event (one per case and snapshot), and the worker runs Mode A when it handles
-that event. When the two recommendations differ and no officer has decided the case yet, the case
-gets `MODES_DISAGREE:kev=…,qwen=…` and moves `in_review → escalated` (event `shadow_disagrees`,
-logged), to the senior officer's queue. If an officer has already decided it, nothing about the
-case changes and the disagreement is recorded on the shadow record only. The Operations page shows
-the agreement rate over the sampled cases. Cost: the shadow call costs $0.000570 to $0.001906 at
-OpenRouter prices (median 42 s, spent while the case already waits for the officer), so sampling 1
-in 10 adds $0.000057 to $0.000191 per application on average (see "Production design and cost").
-
-Tested on database copies with a simulated Qwen answer; the escalation with the real model is
-shown on S01 below. Sampling: of S01 to S20 (ids 1 to 20), only 10 and 20 ran the shadow mode.
-Ordering: three shadowed cases each reached `in_review` in about 6 s with no Qwen call made; the
-worker then ran the shadow calls. The case still in review whose shadow disagreed went to
-`escalated`; the case an officer had approved first stayed on its path (`completed`) with the
-disagreement only on its shadow record; the case whose shadow agreed stayed in review.
-
-**Shadow escalation on a real disagreement.** With `SHADOW_MODE=true` on K2's snapshot of S01 (the
-same hash, `c38df31182a9`; in K2 Kev said deny and Mode A refer), on a database copy: Kev
-recommended `deny` (official) and Qwen `refer` (unofficial, 212 s), both records with the same
-snapshot hash; the official record carries `MODES_DISAGREE:kev=deny,qwen=refer`, and the case
-was escalated to the senior officer's queue. That run used the earlier ordering, in which the
-shadow call ran before the hand-over (`processing → escalated`); the shadow now runs after the case
-is in review (`in_review → escalated`). A shadow call that gets no answer (`LLM_ERROR`) leaves the
-case in review and never escalates it on its own.
+**Kev's safeguards.** Kev's recommendation is checked by code and never decides: a case is marked
+for additional review when Kev is uncertain (`KEV_UNCERTAIN`, top two Q1 probabilities within 0.2)
+or unavailable (`KEV_UNAVAILABLE`, recommended `refer`), when any critical flag is set, and when
+output validation fails; every case, marked or not, goes to the officer, who decides.
 
 **Queue priority (H5).** Separate from the decision: rule tiers first (1 "Act now": failed
 external actions, approvals expiring within `DUE_SOON_HOURS`, overdue cases; 2 "Escalated";
@@ -723,7 +679,7 @@ flowchart LR
     subgraph WK["Worker process: python worker.py"]
       EVQ["events.py · claim, dedupe, timers"]
       WF["workflow.py · steps 1 to 9<br/>extraction.py · consistency.py · snapshot.py"]
-      DEC["decision.py<br/>Mode B official · Mode A shadow"]
+      DEC["decision.py<br/>Kev 4B (official)"]
       OBX["outbox.py · approval re-check,<br/>idempotency key, lookup before retry"]
       SM["state_machine.py"]
     end
@@ -750,7 +706,6 @@ flowchart LR
   DB --> EVQ --> WF --> DEC
   WF --> SM
   DEC -->|"typed questions"| KEV
-  DEC -.->|"shadow only"| LLM
   WF -->|"vision fallback only"| LLM
   CHAT --> LLM
   CHAT -->|"read-only SQL"| DB
@@ -801,7 +756,9 @@ loan_system/
 ├── state_machine.py    Application states, allowed transitions, transition()
 ├── events.py           Events: record (dedupe by event_id), claim, reclaim, finish
 ├── worker.py           The worker: inbox, timers, events, outbox (python worker.py [--once])
-├── run.py              Start, stop and check the dashboard, the worker and Phoenix
+├── run.py              The supervisor: starts and watches every process, one terminal
+├── workers.py          Worker controls from a second terminal (status, limit, pause, resume)
+├── resources.py        Measured resources, the worker limit and the suggested number
 ├── workflow.py         Steps 1 to 9 in order, resume, re-run
 ├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback
 ├── document_reader.py  Qwen vision reader and step 3 validation
@@ -809,7 +766,7 @@ loan_system/
 ├── calculations.py     Financial Calculator and rule checks (RULES)
 ├── risk_scorer.py      RiskScorer and latest_model_path()
 ├── snapshot.py         Input snapshot, hash, case_summary
-├── decision.py         Decision modes: Kev (official), Qwen Mode A (evaluation, shadow)
+├── decision.py         Decision modes: Kev (official), Qwen Mode A (evaluation only)
 ├── kev.py              Kev 4B client, kev_judgments, the kev_scores_wide view
 ├── coordinator.py      A-tools: the tool-calling Coordinator over the snapshot (evaluation only)
 ├── validation.py       Number check, step 8 output validation, step 9 gatekeeper
@@ -972,7 +929,7 @@ with the LLM; extraction accuracy 10/10 on both sampled applications; planted mi
 `receiver.db`, with real worker processes (killed and restarted where the case says so) and, for
 the restart case, a real Streamlit server opened in a headless browser. Official decision mode:
 Kev, 9 of 9 passing. Results: [`eval/results/2026-11-04/m3_cases.md`](eval/results/2026-11-04/m3_cases.md);
-reruns with the current code (including the shadow call after review) also passed 9 of 9.
+reruns with the current code also passed 9 of 9.
 
 | Case | Demonstrates | Verified by | Actual | Result |
 |---|---|---|---|---|
@@ -1237,9 +1194,9 @@ from that script.
 | 5a Rule and consistency checks | Form values, calculations, documented income (pay stub `annual_income`), extracted fields and statement transactions | `check_rules` against `RULES`; `consistency.check` | `flags` (`source = rule` or `consistency`, severity, evidence with value and limit); audit `rule_check` and `consistency_check` (what each check saw, or why it couldn't run) | None needed: deterministic code |
 | 6 Risk Scorer | Form values (the 8 model features) | `RiskScorer.score` with the EBM in `models/` | `risk_scores` (model version, probability, contribution per term); audit `risk_scoring` | Missing feature: error; the scorer refuses a model whose features differ from `train_ebm.FEATURES` |
 | 6b Input snapshot | The current run's stored results | `snapshot.build`, `case_summary` | `snapshots` (data, hash); audit `snapshot` | Built once per run; Re-run checks builds a new one (new hash), so earlier approvals no longer match |
-| 7 Decision | The snapshot (its case summary) only | Kev: Q1 to Q3 in one `/v1/systemone` request. Shadow: one Qwen call with the summary | `kev_judgments` (one row per keyword); audit `kev request`, `decision recorded` (and `shadow decision recorded`) | Kev error: 1 retry on a connection error or timeout, then `KEV_UNAVAILABLE`, recommendation `refer`. Qwen: fixable reply 1 retry |
+| 7 Decision | The snapshot (its case summary) only | Kev: Q1 to Q3 in one `/v1/systemone` request | `kev_judgments` (one row per keyword); audit `kev request`, `decision recorded` | Kev error: 1 retry on a connection error or timeout, then `KEV_UNAVAILABLE`, recommendation `refer`. Qwen: fixable reply 1 retry |
 | 8 Output validation | Answer; the snapshot and the case summary (and Kev's scores) as number sources; flags; probability | `validate_recommendation` | Audit `output_validation` (failures, attempts, mode) | `VALIDATION_FAILED`, recommendation kept |
-| 9 Review Gatekeeper | The decision records, flags, `needs_review` markers, confidence | `gatekeeper`, `_recommendation_row`; then `queue_priority.score_case` | `recommendations` (official and shadow, `mode`, `snapshot_hash`); `status = in_review` or `escalated`; audit `gatekeeper`; priority `kev_judgments` | Every case goes to the officer; without a usable answer the recommendation is `refer`. Kev down for priority: logged, the queue orders by rules |
+| 9 Review Gatekeeper | The decision records, flags, `needs_review` markers, confidence | `gatekeeper`, `_recommendation_row`; then `queue_priority.score_case` | `recommendations` (`mode`, `official`, `snapshot_hash`); `status = in_review`; audit `gatekeeper`; priority `kev_judgments` | Every case goes to the officer; without a usable answer the recommendation is `refer`. Kev down for priority: logged, the queue orders by rules |
 | 10 Loan officer review | Everything above, the documents (hash-checked), the officer's name | Verify or correct fields; optionally Re-run checks; decide | `extracted_fields.verified_by_human`; `officer_reviews` (decision, reason codes, notes); `status = approved / denied / pending_applicant`; audit rows `human:<name>` | Name always required; deny needs a reason code; a decision is refused if the case is no longer in review |
 
 ## Production design and cost
@@ -1288,8 +1245,7 @@ prices with sources, latency and reliability, operational records):
 | **Text layer and OCR before vision** (RapidOCR, local) | Reading the printed text is exact, fast and free; vision now reads only what code can't (measured in Part K) |
 | **Consistency checks in code** replace the LLM pattern review | Deposits, pay frequency and employer name are checkable by code with stated tolerances; the pattern review was the slowest step and once timed out |
 | **Input snapshot and case summary**; the decision reads only those | Both decision modes start from the same hashed facts, and approvals bind to that hash |
-| **Kev 4B as the only official decision mode**; Qwen Mode A and the tool-calling Coordinator kept for evaluation and shadow mode | Kev was 15 times faster on the decision step (median 2.9 s vs 43.4 s) and runs locally; the team's rule makes the faster mode official |
-| **Sampled shadow mode** (`SHADOW_MODE=sample`, every 10th case) | A second opinion on Kev's recommendations and a running agreement rate, at a fraction of the cost and time of shadowing every case |
+| **Kev 4B as the only official decision mode**; Qwen Mode A and the tool-calling Coordinator kept for evaluation | Kev was 15 times faster on the decision step (median 2.9 s vs 43.4 s) and runs locally; the team's rule makes the faster mode official |
 | **Kev orders the review queue within rule tiers**, with aging and a rule fallback | Urgent work comes first by rule; among equals, conflicting or delay-sensitive cases come first; no case waits forever |
 | **`query_data`** replaces `portfolio_stats` | The assistant can answer many more data questions while the model still never writes SQL |
 | **Run ids, token counts, optional Phoenix tracing** | Any run can be reconstructed and its cost measured; traces match audit rows by trace id |
@@ -1301,12 +1257,12 @@ prices with sources, latency and reliability, operational records):
 |---|---|---|---|---|
 | **Model variant c** (8 features, no interactions) instead of variant a | One readable term per feature, and no features that act as stand-ins for age | Variant a: EBM defaults, 10 features, 30 interaction terms | AUC 0.9204 vs 0.9413 (−0.021), Brier 0.1108 vs 0.0937, accuracy 84.3% vs 86.7%; lowest fairness ratio 0.928 vs 0.939 | Same split (17,713 / 4,429 loans, `random_state=42`). Judged by: the phase 2 rule (simplest variant within 0.01 AUC of the best, no ratio below 0.8 for groups of 100+) picked a; the team overrode it for interpretability and age-proxy removal, accepting the AUC cost |
 | **Crop page images to their content** before the vision reader (updated: vision is now only the fallback) | The server downscales large images, so small print on mostly blank pages became unreadable | Send full rendered pages | A little image processing per page; nothing measurable lost | Same 40 documents: field accuracy 145/200 (72.5%) on full pages vs 200/200 (100%) cropped; page accuracy 75% vs 100%. Judged by: field accuracy against the answer key. Still applies to every vision fallback call |
-| **`qwen3.5:35b`** as the active model instead of `qwen3.5:latest` (updated: it now serves the vision fallback, the chat assistant and the shadow Mode A, not the official decision) | The smaller model is preferred only when it is not worse; on 20 samples it was worse on validation | `qwen3.5:latest` (smaller) | Larger model, but on this server it was also faster (38 s vs 113 s per application); it raised one false pattern warning in 15 clean samples | Same 20 samples, full workflow: extraction 200/200 both, planted mismatches 5/5 both, false mismatch flags 0/15 both, validation 20/20 vs 17/19. Judged by: the E10 rule (smaller model only if within 5 points on extraction and validation and catching at least as many mismatches); `latest` was 10.5 points lower on validation. This reversed an earlier one-sample choice |
+| **`qwen3.5:35b`** as the active model instead of `qwen3.5:latest` (updated: it now serves the vision fallback and the chat assistant, not the official decision) | The smaller model is preferred only when it is not worse; on 20 samples it was worse on validation | `qwen3.5:latest` (smaller) | Larger model, but on this server it was also faster (38 s vs 113 s per application); it raised one false pattern warning in 15 clean samples | Same 20 samples, full workflow: extraction 200/200 both, planted mismatches 5/5 both, false mismatch flags 0/15 both, validation 20/20 vs 17/19. Judged by: the E10 rule (smaller model only if within 5 points on extraction and validation and catching at least as many mismatches); `latest` was 10.5 points lower on validation. This reversed an earlier one-sample choice |
 | **Remove the previous-default rows and column** from training | All 22,858 applicants with a previous default are labelled repaid, an artifact of the synthetic data; kept, the model would learn that a previous default lowers risk | Train on all 45,000 rows with the column | Half the data is unused for training; prior defaulters are handled by a critical rule instead of the model | Default rate in those rows: 0.0%; cleaned rows: 22,142, default rate 45.2%. Judged by: the target check and the dataset analysis |
 | **Numbers only from code, never from a model** (updated for the snapshot and Kev) | A lending explanation must not contain a number the system didn't compute or read | Trust the model's text | Some correct-but-rephrased answers fail and get marked; descriptions of numbers are not checked, only the numbers | Step 8 now traces numbers to the snapshot (and Kev's scores); Kev's explanation is a template filled by code, so its numbers are correct by construction. On the 20 snapshots: validation passed for Kev 20/20, Mode A 20/20, A-tools 16/20 (Part K). Judged by: `validation.unsupported_numbers` |
 | **Fixed workflow; no model chooses tools in the official path** (updated: the Coordinator's tool loop is now evaluation only) | Predictable order and a complete audit trail | An agent that decides which steps to run | Less flexibility; any new check is a code change | Every run's audit log lists the same steps in the same order; the interrupted-and-resumed case completed no step twice (Milestone 3 case 6) |
-| **Kev 4B as the only official decision mode** (new) | The decision step is a fixed judgment on known facts, which a small local judgment model answers in seconds; the team's rule: if Kev is faster, Kev is the only official mode | Qwen with the case summary (Mode A), or the tool-calling Coordinator (A-tools) | Kev is more decisive: it referred 1 of 20 cases against Mode A's 7 of 20, so more cases reach the officer with a firm approve or deny. Kev writes no text, so its explanation is a template (which names no driver on approve and refer); when Kev is down there is no backup (refer, `KEV_UNAVAILABLE`) | **Speed:** median 2.89 s vs 43.43 s on the same 20 snapshots (15 times faster), slowest 3.32 s vs 76.46 s; Kev runs locally next to the worker, while Qwen goes over the network to the school server, outside the team's control. **Planted mismatches** not approved: Kev 5/5 (Mode A 5/5, A-tools 5/5). **Explanation panel** (three outside AIs, blind): Kev clarity 4.98, accuracy 5.00, usefulness 4.00, against Mode A 4.12, 5.00, 3.95. **Safeguards:** sampled shadow mode (Qwen on every 10th case, a disagreement escalates; tested with a simulated Qwen answer; the escalation with the real model is shown on S01); the shadow escalation test on a real K2 disagreement (S01: Kev deny, Qwen refer, `MODES_DISAGREE`, `escalated`); and the officer decides every case. Judged by: the team's speed rule; the quality figures are reported for the team |
-| **The decision reads only the case summary of a hashed snapshot** (new), instead of tools reading the database | Both modes, and every approval, start from the same facts; a re-run changes the hash and voids earlier approvals | Tool calling over live tables (Milestone 2) | The snapshot is larger than what a model asks for; a fact missing from the summary can't be used | Both shadow records of a case store the same snapshot hash (H4 test); A-tools on the snapshot used 60 LLM calls on 20 cases vs 20 for Mode A, median 11.18 s vs 39.16 s. Judged by: Part K |
+| **Kev 4B as the only official decision mode** (new) | The decision step is a fixed judgment on known facts, which a small local judgment model answers in seconds; the team's rule: if Kev is faster, Kev is the only official mode | Qwen with the case summary (Mode A), or the tool-calling Coordinator (A-tools) | Kev is more decisive: it referred 1 of 20 cases against Mode A's 7 of 20, so more cases reach the officer with a firm approve or deny. Kev writes no text, so its explanation is a template (which names no driver on approve and refer); when Kev is down there is no backup (refer, `KEV_UNAVAILABLE`) | **Speed:** median 2.89 s vs 43.43 s on the same 20 snapshots (15 times faster), slowest 3.32 s vs 76.46 s; Kev runs locally next to the worker, while Qwen goes over the network to the school server, outside the team's control. **Planted mismatches** not approved: Kev 5/5 (Mode A 5/5, A-tools 5/5). **Explanation panel** (three outside AIs, blind): Kev clarity 4.98, accuracy 5.00, usefulness 4.00, against Mode A 4.12, 5.00, 3.95. **Safeguards:** Kev uncertain (`KEV_UNCERTAIN`) or unavailable (`KEV_UNAVAILABLE`, `refer`) marks the case; critical flags mark it; output validation checks every number and reason code; and the officer decides every case. Judged by: the team's speed rule; the quality figures are reported for the team |
+| **The decision reads only the case summary of a hashed snapshot** (new), instead of tools reading the database | Both modes, and every approval, start from the same facts; a re-run changes the hash and voids earlier approvals | Tool calling over live tables (Milestone 2) | The snapshot is larger than what a model asks for; a fact missing from the summary can't be used | Every recommendation stores the snapshot hash it came from; A-tools on the snapshot used 60 LLM calls on 20 cases vs 20 for Mode A, median 11.18 s vs 39.16 s. Judged by: Part K |
 | **Text layer and OCR first, vision only as the fallback** (new) | Printed text read by code is exact, fast and free; the LLM is needed only where code fails | Qwen vision on every document (Milestone 2) | A parser per document type, which a new layout can break (then the fallback or the officer takes over) | All 50 documents of S01 to S25: text layer 240/240 fields, median 0.013 s per document; OCR 250/250, median 2.005 s; Qwen vision 250/250, median 3.433 s; documents needing the officer: 0/50 with the chain alone. Judged by: field accuracy against the answer keys (Part K) |
 | **Outbox with idempotency keys and lookup before retry** (new) | An external action must happen exactly once, even if the worker dies mid-send or the confirmation is lost | Send directly from the decision handler and retry on error | One more table and a worker step; actions happen seconds after approval, not instantly | Milestone 3 cases: duplicate approval event → 1 loan; lost confirmation with the worker killed → 1 lookup, 1 loan, outbox `confirmed`; 3 failed sends → `failed`, Retry with the same key → 1 loan. Judged by: receiver counts |
 | **Approvals bound to a content hash and an expiry, re-checked at execution** (new) | The officer must approve exactly what is sent, and an old approval must not run later | Approve the case, then send whatever the case holds when the worker runs | A re-run or edit forces a new approval; an approval expires after 72 h | Timeout case: an approval not executed in time was never executed, even after sending resumed (0 effects); a stale content hash was rejected (D2 test). Judged by: receiver counts and the state machine log |
@@ -1351,40 +1307,62 @@ python train_ebm.py --check                  # confirm loan_status = 1 means def
 python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
 python make_samples.py --only-new            # samples/ is committed; this rewrites only S21 onward
 
-# Kev 4B, the decision model, runs locally (llama.cpp server on KEV_BASE_URL, default port 8000);
-# check it with: curl http://localhost:8000/health   ->  {"status":"ok"}
+# llama-server (llama.cpp) must be on the PATH: run.py starts Kev 4B and d1 2B with it
 
-python run.py start                          # the dashboard and the worker, in the background
+python run.py                                # starts everything; Ctrl+C stops everything
 ```
 
-**Starting and stopping everything: `run.py`.** One command starts, stops or checks the
-dashboard, the worker and Phoenix; the processes keep running in the background after it exits.
+**The supervisor: `python run.py`.** One command, in one terminal, starts and watches every
+process, in this order, each waiting for the one before:
 
-```powershell
-python run.py start                  # dashboard (http://localhost:8501) and worker
-python run.py start --trace          # also Phoenix (http://localhost:6006), with tracing on
-python run.py start dashboard        # only the named components: dashboard, worker, phoenix
-python run.py status                 # what runs, where it answers, and whether Kev answers
-python run.py stop                   # stop everything run.py started (or: stop worker)
-python run.py restart                # stop, then start again
+1. **Kev 4B** (decision model): reused if `KEV_BASE_URL` already answers its `/health` (and then
+   left running on exit); otherwise `KEV_COMMAND` is started and its health check awaited.
+2. **d1 2B** (document check): the same with `D1_BASE_URL` and `D1_COMMAND`.
+3. **The school server**: `/api/tags` must answer. If the active model isn't loaded (`/api/ps`),
+   it is warmed in the background with one minimal request, and the time is logged.
+4. **The permanent worker** (`worker-main`). Application workers start on demand (see "Workers").
+5. **Streamlit**, then the dashboard opens in the default browser once it answers.
+6. **The MLflow UI**, when `MLFLOW_ENABLED=true`.
+
+Child processes start without console windows. Every line in the terminal starts with its
+source and the time, and every startup step ends with `[success]` or `[failure]`, with the time it
+took and, for a failure, the reason:
+
+```
+[run 21:48:01] Kev on :8000 [success] (2.0 s): already running at http://localhost:8000, reused (left running on exit)
+[run 21:48:38] d1 on :8091 [failure] (4.0 s): port 8091 is taken by a program that doesn't answer d1's health check
+[worker-main 21:48:05] worker-main running (every 2s, role main). Ctrl+C to stop.
+[run 21:48:09] streamlit [success] (2.3 s): answers at http://localhost:8501
+[run 21:48:09] startup summary:
+[run 21:48:09]   d1 on :8091        [failure]  the document check is skipped
 ```
 
-Process ids are kept in `.run/pids.json` and each component's output in `.run/logs/<name>.log`
-(both git-ignored). `run.py` won't start a second copy of something already running, and it
-reads `.env`; a variable set in the shell wins (for example `DASHBOARD_PORT`, default 8501, or a
-`DATABASE_URL` pointing at a copy). Kev 4B is not started by `run.py` (it is its own llama.cpp
-server); `status` shows whether it answers at `KEV_BASE_URL`. Run it with the project's
-environment (`.venv\Scripts\python run.py …` if the environment isn't activated).
+The startup summary lists every component and what a failure means: Kev, cases are recommended
+`refer` with `KEV_UNAVAILABLE`; d1, the document check is skipped; the school server, the chat and
+the vision fallback are unavailable; MLflow, no tracing. Only a Streamlit failure stops the
+startup; everything else keeps running. Before starting Kev or d1, `run.py` also checks that the
+command's `--port` matches the base URL's port, so a mistyped URL fails at once with that reason.
+Streamlit's own log goes to the same terminal. The terminal takes no commands.
 
-The two processes can also be started by hand, each in its own terminal:
-`streamlit run app/Home.py` and `python worker.py`.
+**Ctrl+C stops everything**: application workers finish or release their current event (a worker
+still busy after `WORKER_STOP_GRACE_SECONDS`, default 30, is stopped and its event goes back to
+pending), then every process `run.py` started is stopped and its port checked free. A Kev or d1
+that was already running when `run.py` started keeps running. `python run.py status` (from a
+second terminal) shows what answers and the supervisor's workers; `python run.py --no-browser`
+starts without opening the browser. `run.py` reads `.env`; a variable set in the shell wins (for
+example `DASHBOARD_PORT`, default 8501, or a `DATABASE_URL` pointing at a copy).
 
-**The worker.** `python worker.py` runs a loop (every `WORKER_POLL_SECONDS`): it picks up JSON
-files dropped into `inbox/` (an `event_id`, the form, and the document file names next to it;
-they are moved to `inbox/processed/`), fires the review-deadline and approval-expiry timers,
-processes pending events, and sends due outbox actions. `python worker.py --once` processes
-what is pending and exits (used by the tests). Without a running worker, the dashboard still
-records events; they wait in the Operations page's "pending" count.
+**Workers from a second terminal: `python workers.py`.** `status` (the permanent worker, each
+application worker, the limit, the suggested number), `limit N` (or `limit auto`), `pause`
+(start no new application worker), `resume`. Each records a control event, as the Operations page
+does; the supervisor applies it within a second.
+
+**The worker by hand.** `python worker.py` runs one worker that takes every event type (the
+Milestone 3 test cases use it); `python worker.py --once` processes what is pending and exits.
+Each cycle picks up JSON files dropped into `inbox/` (an `event_id`, the form, and the document
+file names next to it; they are moved to `inbox/processed/`), fires the review-deadline and
+approval-expiry timers, processes pending events, and sends due outbox actions. Without a running
+worker, the dashboard still records events; they wait in the Operations page's "pending" count.
 
 **The receiver.** No setup: `receiver.db` is created on first use (`RECEIVER_DATABASE_URL`).
 Its effects are shown on the Operations page; faults for tests are set in code
@@ -1419,7 +1397,7 @@ the chat assistant is unavailable.
 **Settings** (in `.env`, documented in `.env.example`). The design values: `APPROVAL_EXPIRY_HOURS`
 72, `REVIEW_DEADLINE_HOURS` 48, `SECOND_APPROVAL_ABOVE` 25000, `RECEIVER_MAX_ATTEMPTS` 3,
 `EXTRACTION_MODE` hybrid (or `no_llm`), `DECISION_MODE` kev (the only official value),
-`SHADOW_MODE` sample (or false, true) with `SHADOW_SAMPLE_EVERY` 10, `KEV_BASE_URL` http://localhost:8000, `KEV_ATTENTION_THRESHOLD` 0.7,
+`KEV_BASE_URL` http://localhost:8000, `KEV_ATTENTION_THRESHOLD` 0.7,
 `DUE_SOON_HOURS` 4, `WAITING_WARN_SHARE` 0.75, `PHOENIX_ENABLED` false. Every `*_HOURS` duration
 can be overridden with `*_MINUTES` or `*_SECONDS` for tests.
 
@@ -1465,8 +1443,7 @@ Next implementation priorities, in order:
    rate Kev's 20 explanations again. Reason: in the panel rating (Evaluation), 9 of Kev's 20
    explanations named no driver at all (all 7 approves, the 1 refer and 1 deny), and Kev's
    usefulness was 3.29 on approve and 2.67 on refer against 4.53 on deny.
-3. Review the cases where Kev and Qwen disagree (6 of 20 in Part K), and watch the sampled shadow
-   mode's agreement rate on the Operations page.
+3. Review the cases where Kev and Qwen disagreed in Part K (6 of 20).
 4. Harder documents: real scans, other layouts and borderline income gaps (10 to 20%), to test
    the parser and the vision fallback beyond the 25 generated samples.
 5. A database server when several workers run at once (event claiming is already safe for it).

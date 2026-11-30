@@ -1,0 +1,34 @@
+{
+ "model": "qwen3.5:35b",
+ "label": "after_warm_up",
+ "keep_alive_sent": "10m",
+ "at": "2026-11-30T02:45:48+00:00",
+ "loaded_before": false,
+ "warm_up_seconds": 9.08,
+ "first_after_warm_up": {
+  "ttfb": 1.013,
+  "load": 0.772,
+  "total": 1.013,
+  "error": null
+ },
+ "ps_after_first": [
+  {
+   "name": "qwen3.5:35b",
+   "expires_at": "2026-11-30T02:55:57.852415925Z",
+   "size_vram": 23251931625
+  }
+ ],
+ "warm": {
+  "ttfb": 0.845,
+  "load": 0.757,
+  "total": 0.854,
+  "error": null
+ },
+ "ps_after_warm": [
+  {
+   "name": "qwen3.5:35b",
+   "expires_at": "2026-11-30T02:55:58.92180713Z",
+   "size_vram": 23251931625
+  }
+ ]
+}

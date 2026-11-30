@@ -20,8 +20,6 @@ DEFAULTS = {
     "RECEIVER_RETRY_DELAY_SECONDS": "2",   # first retry delay; doubles each attempt
     "EXTRACTION_MODE": "hybrid",
     "DECISION_MODE": "kev",
-    "SHADOW_MODE": "false",                # false, true, or sample (every SHADOW_SAMPLE_EVERY-th case)
-    "SHADOW_SAMPLE_EVERY": "10",
     "KEV_BASE_URL": "http://localhost:8000",
     "KEV_TIMEOUT_SECONDS": "60",
     "KEV_ATTENTION_THRESHOLD": "0.7",
@@ -43,19 +41,6 @@ def number(name: str) -> float:
 
 def flag(name: str) -> bool:
     return get(name).strip().lower() in ("1", "true", "yes", "on")
-
-
-def shadow_runs(application_id: int) -> bool:
-    """Whether the shadow decision mode runs for this application. SHADOW_MODE=true: every
-    application; sample: every SHADOW_SAMPLE_EVERY-th application, chosen by application id
-    (id divisible by N), so the choice is reproducible; false (or anything else): never."""
-    mode = get("SHADOW_MODE").strip().lower()
-    if mode in ("1", "true", "yes", "on"):
-        return True
-    if mode == "sample":
-        every = max(1, int(number("SHADOW_SAMPLE_EVERY")))
-        return application_id % every == 0
-    return False
 
 
 def duration(base: str) -> timedelta:

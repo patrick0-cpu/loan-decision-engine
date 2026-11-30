@@ -63,7 +63,7 @@ def main():
     dst.close()
     src.close()
     os.environ.update(DATABASE_URL=f"sqlite:///{db.as_posix()}", UPLOADS_DIR=str(work / "uploads"),
-                      DECISION_MODE="kev", SHADOW_MODE="false")
+                      DECISION_MODE="kev")
     sys.path.insert(0, str(ROOT))
     import llm
     from assistant import ask

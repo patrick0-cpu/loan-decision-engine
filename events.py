@@ -22,7 +22,11 @@ def _db_time(dt) -> str:
 TYPES = ("application_submitted", "review_decision", "notice_approval", "rerun_checks",
          "resume_run", "mark_stopped", "cancel_action", "retry_action", "pause_sending",
          "resume_sending", "review_deadline", "approval_expired", "receiver_confirmation",
-         "shadow_decision")
+         "workers_limit", "workers_pause", "workers_resume", "workers_selected")
+# Events that process an application: application workers take them (one application each).
+APPLICATION_TYPES = ("application_submitted", "rerun_checks", "resume_run")
+# Worker controls: the supervisor (run.py) applies them; no worker takes them.
+SUPERVISOR_TYPES = ("workers_limit", "workers_pause", "workers_resume", "workers_selected")
 
 
 def new_event_id(prefix: str = "evt") -> str:
@@ -61,15 +65,30 @@ def record(engine, event_id: str, type: str, source: str, payload: dict[str, Any
         return ev, True
 
 
-def claim_next(engine) -> Optional[Event]:
-    """Claim the oldest pending event with one UPDATE ... WHERE status = 'pending', so two
-    workers can never take the same event."""
+def _type_filter(only, exclude) -> tuple[str, dict]:
+    sql, params = "", {}
+    if only:
+        sql += " AND type IN (" + ", ".join(f":o{i}" for i in range(len(only))) + ")"
+        params.update({f"o{i}": t for i, t in enumerate(only)})
+    if exclude:
+        sql += " AND type NOT IN (" + ", ".join(f":x{i}" for i in range(len(exclude))) + ")"
+        params.update({f"x{i}": t for i, t in enumerate(exclude)})
+    return sql, params
+
+
+def claim_next(engine, only: Optional[tuple] = None, exclude: Optional[tuple] = None,
+               worker_id: Optional[str] = None) -> Optional[Event]:
+    """Claim the oldest pending event (of the given types) with one UPDATE ... WHERE status =
+    'pending', so two workers can never take the same event. The claiming worker's id is stored
+    on the event."""
+    where, params = _type_filter(only, exclude)
     with engine.begin() as conn:
         row = conn.execute(text(
             "UPDATE events SET status = 'processing', claimed_at = :now, "
-            "attempts = attempts + 1 "
-            "WHERE id = (SELECT id FROM events WHERE status = 'pending' ORDER BY id LIMIT 1) "
-            "AND status = 'pending' RETURNING id"), {"now": _db_time(utcnow())}).first()
+            "attempts = attempts + 1, worker_id = :worker "
+            "WHERE id = (SELECT id FROM events WHERE status = 'pending'" + where +
+            " ORDER BY id LIMIT 1) AND status = 'pending' RETURNING id"),
+            {"now": _db_time(utcnow()), "worker": worker_id, **params}).first()
     if row is None:
         return None
     with Session(engine) as s:
@@ -90,6 +109,28 @@ def reclaim_stuck(engine) -> list[int]:
         with Session(engine) as s:
             for r in rows:
                 log(s, "event", "code", "stuck event reclaimed", r[2], event_id=r[1])
+            s.commit()
+    return [r[0] for r in rows]
+
+
+def pending_count(engine, only: Optional[tuple] = None) -> int:
+    where, params = _type_filter(only, None)
+    with engine.connect() as conn:
+        return conn.execute(text("SELECT COUNT(*) FROM events WHERE status = 'pending'" + where),
+                            params).scalar() or 0
+
+
+def release(engine, worker_id: str) -> list[int]:
+    """Put the events a stopped worker had claimed back to pending (Ctrl+C on the supervisor)."""
+    with engine.begin() as conn:
+        rows = conn.execute(text(
+            "UPDATE events SET status = 'pending' WHERE status = 'processing' AND worker_id = :w "
+            "RETURNING id, event_id, application_id"), {"w": worker_id}).all()
+    if rows:
+        with Session(engine) as s:
+            for r in rows:
+                log(s, "event", "code", "event released by a stopped worker", r[2], event_id=r[1],
+                    worker_id=worker_id)
             s.commit()
     return [r[0] for r in rows]
 

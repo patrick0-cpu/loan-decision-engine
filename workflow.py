@@ -7,11 +7,8 @@
     4  Financial Calculator      code
     5a rule checks               code, plus consistency checks across the documents (code)
     6  Risk Scorer               ML (EBM), then the input snapshot (code)
-    7  decision                  Kev 4B (typed questions), the only official mode. Both modes
-                                 read only the snapshot. With SHADOW_MODE=true (every case) or
-                                 sample (every Nth case), Qwen (one call on the case summary)
-                                 runs as an unofficial record after the case is in review
-                                 (a shadow_decision event for the worker), so it never delays it
+    7  decision                  Kev 4B (typed questions), the only official mode; it reads
+                                 only the snapshot
     8  output validation         code
     9  Review Gatekeeper         code; then Kev scores the case's queue priority (H5)
     10 loan officer review       human, on the review page (never here)
@@ -225,13 +222,13 @@ OFFICIAL_MODES = ("kev",)  # the speed test made Kev the only official mode (Par
 def decision_mode() -> str:
     """The official decision mode. DECISION_MODE accepts only kev: Kev was 15 times faster
     than Qwen on the decision step (eval/results/2026-11-04/speed_test.md), so by the team's
-    decision Mode A (qwen) and A-tools stay for evaluation only (Part K and SHADOW_MODE). Any
+    decision Mode A (qwen) and A-tools stay for evaluation only (the evaluation scripts). Any
     other value is ignored with a warning, and kev is used."""
     mode = settings.get("DECISION_MODE").strip().lower()
     if mode not in OFFICIAL_MODES:
         import warnings
         warnings.warn(f"DECISION_MODE={mode!r} is not an official mode; using kev "
-                      "(qwen runs only as the shadow mode, SHADOW_MODE=true or sample)")
+                      "(qwen runs only in the evaluation scripts)")
         return "kev"
     return mode
 
@@ -480,8 +477,7 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
                  for f in app.current_flags]
 
         # 7-8. The decision step in the official mode, then output validation. Both modes read
-        # only the snapshot (rule 20). The shadow mode runs later, after the case is in review
-        # (shadow_decision), so it never delays a case.
+        # only the snapshot (rule 20).
         snap = app.current_snapshot
         mode = decision_mode()
         if not _ran(app, "decision", "decision recorded"):
@@ -521,8 +517,6 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
             finish("gatekeeper")
             queue_priority.score_case(s, app)  # H5: Kev orders the queue (once per snapshot)
             s.commit()
-            if settings.shadow_runs(app_id):  # true: every case; sample: every Nth by id
-                queue_shadow(engine, app_id, snap.hash)
         elif app.status == "processing":  # everything was saved; only the hand-over was missing
             app.current_step = "officer_review"
             transition(s, app, "workflow_complete")
@@ -534,66 +528,6 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
                               marked=rec.marked_for_additional_review,
                               review_reasons=list(rec.review_reasons), timings=timings,
                               steps_run=ran)
-
-
-# ----------------------------------------------------------------------- shadow mode
-
-def queue_shadow(engine, app_id: int, snapshot_hash: str) -> None:
-    """Record the shadow decision as an event for the worker, after the case is in review. One
-    event per case and snapshot (the event id), so a resume or a duplicate can't run it twice."""
-    import events
-    events.record(engine, f"shadow-{app_id}-{snapshot_hash[:20]}", "shadow_decision", "workflow",
-                  {"application_id": app_id, "snapshot_hash": snapshot_hash},
-                  application_id=app_id)
-
-
-def shadow_decision(app_id: int, snapshot_hash: str, *, engine, model: Optional[str] = None,
-                    use_llm: bool = True) -> str:
-    """Run the other decision mode on the snapshot, as an unofficial record. Runs after the case
-    is in review. A disagreement escalates a case that is still in_review (state machine,
-    logged); a case already decided (or no longer in review) keeps its state, and the
-    disagreement is recorded on the shadow record only. Returns what happened."""
-    with Session(engine) as s:
-        app = s.get(Application, app_id)
-        snap = app.current_snapshot
-        if snap is None or snap.hash != snapshot_hash:
-            log(s, "shadow", "code", "shadow decision skipped: the snapshot changed", app_id,
-                snapshot_hash=snapshot_hash)
-            s.commit()
-            return "skipped: snapshot changed"
-        if any(r.official is False and r.snapshot_hash == snapshot_hash for r in app.recommendations):
-            return "skipped: already recorded"
-        official = app.current_recommendation
-        mode = official.mode if official is not None and official.mode else decision_mode()
-        other = "qwen" if mode == "kev" else "kev"
-        res = decision.run(other, s, app_id, snap.hash, snap.data, model=model, use_llm=use_llm)
-        log(s, "decision", "kev" if other == "kev" else "model", "shadow decision recorded",
-            app_id, official=False, snapshot_hash=snap.hash, **res.record())
-        flags = [{"code": f.code, "severity": f.severity, "source": f.source}
-                 for f in app.current_flags]
-        unofficial = _recommendation_row(app, res.record(), flags, app.current_risk_score,
-                                         _extraction_needs_review(app), official=False)
-        s.add(unofficial)
-        outcome = "agree"
-        recorded = _last(app, "decision", "decision recorded")
-        official_answer = (recorded.details or {}).get("answer") if recorded else None
-        if (official is not None and official_answer and res.answer
-                and unofficial.recommendation != official.recommendation):
-            disagree = f"MODES_DISAGREE:{mode}={official.recommendation},{other}={unofficial.recommendation}"
-            unofficial.review_reasons = list(unofficial.review_reasons or []) + [disagree]
-            if app.status == "in_review":
-                official.review_reasons = list(official.review_reasons or []) + [disagree]
-                official.marked_for_additional_review = True
-                transition(s, app, "shadow_disagrees", reason=disagree)
-                outcome = "escalated"
-            else:
-                log(s, "shadow", "code", "modes disagree: recorded on the shadow record only",
-                    app_id, reason=disagree, state=app.status)
-                outcome = f"disagreement recorded on the shadow record only (case {app.status})"
-        elif res.answer is None:
-            outcome = "no shadow answer: " + (res.error or "unknown")
-        s.commit()
-        return outcome
 
 
 # ----------------------------------------------------------------------- recovery and re-runs

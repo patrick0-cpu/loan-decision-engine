@@ -1,13 +1,12 @@
 """Measured quantities and the cost model (Part L).
 
-    python eval/cost_model.py [--samples 10] [--shadow 5]
+    python eval/cost_model.py [--samples 10]
 
 On a copy of loans.db and a fresh receiver.db, with the official setup (Kev as the decision mode,
 EXTRACTION_MODE=hybrid): the samples go through the inbox and the worker as in production. Each
 one is opened and approved on page 4 (a scripted officer in Streamlit's AppTest, so the
 "opened case" -> decision time is a test measurement, not a production figure), and the worker
-carries out the actions. The first --shadow applications also run Qwen (Mode A) as the shadow
-mode, to measure its tokens. Three chat questions measure the assistant per question.
+carries out the actions. Three chat questions measure the assistant per question.
 
 Everything is read back from the audit log, the tables and the receiver; prices come from
 eval/prices/prices_<date>.json (OpenRouter provider range and the BLS wage, each with its URL
@@ -41,7 +40,6 @@ def med(xs):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--samples", type=int, default=10)
-    p.add_argument("--shadow", type=int, default=5)
     args = p.parse_args()
     work = Path(tempfile.mkdtemp(prefix="loan_cost_"))
     from dotenv import load_dotenv
@@ -82,7 +80,7 @@ def main():
             docs[t] = f"cost{n}-{k[t]['file']}"
         (inbox / f"cost-{n}.json").write_text(json.dumps({"event_id": f"cost-{n}", "form": dict(
             k["form"], full_name=k["full_name"]), "documents": docs}))
-        worker(SHADOW_MODE="true" if n < args.shadow else "false")
+        worker()
     # 2. A scripted officer opens each case on page 4 and approves it; the worker executes.
     from streamlit.testing.v1 import AppTest
     con = sqlite3.connect(db)
@@ -151,13 +149,15 @@ def main():
                                  "retries": 0, "seconds": 0.0})
     step_seconds = defaultdict(list)
     processing, full_case, review = [], [], []
+    app_rows = []  # per application: processing time and the time spent waiting for Kev
     for a in ids:
         rows = per_app[a]
+        kev_s = sum((r["details"].get("duration_seconds") or 0) for r in rows
+                    if r["actor"] == "kev" and r["action"] == "kev request")
         for r in rows:
             d = r["details"]
             if r["actor"] == "model" and r["action"].startswith("llm call"):
                 key = ("qwen " + ("vision fallback" if r["step"] == "document_reader" else
-                                  "Mode A (shadow)" if r["step"] == "decision" else
                                   "chat" if r["step"] == "assistant" else r["step"]))
             elif r["actor"] == "kev" and r["action"] == "kev request":
                 key = "kev " + ("decision (Mode B)" if d.get("purpose") == "decision" else "queue priority")
@@ -176,6 +176,11 @@ def main():
         ready = [datetime.fromisoformat(r["created_at"]) for r in rows if r["step"] == "gatekeeper"]
         if ready:
             processing.append((min(ready) - created).total_seconds())
+        # The worker's time on the application: until the queue-priority Kev request after step 9.
+        busy = [datetime.fromisoformat(r["created_at"]) for r in rows if r["step"] in ("gatekeeper", "queue_priority")]
+        if busy:
+            app_rows.append({"application_id": a, "worker_seconds": round((max(busy) - created).total_seconds(), 3),
+                             "kev_seconds": round(kev_s, 3)})
         done = [datetime.fromisoformat(r["created_at"]) for r in rows if r["step"] == "state"
                 and r["action"].endswith("-> completed")]
         if done:
@@ -192,10 +197,6 @@ def main():
             chat_calls["output_tokens"] += r["details"].get("output_tokens") or 0
     n = len(ids) or 1
     per_application = {k: {kk: round(vv / n, 2) for kk, vv in v.items()} for k, v in calls.items()}
-    shadow_n = min(args.shadow, n) or 1
-    if "qwen Mode A (shadow)" in calls:
-        per_application["qwen Mode A (shadow)"] = {kk: round(vv / shadow_n, 2)
-                                                   for kk, vv in calls["qwen Mode A (shadow)"].items()}
     tables = ["applications", "documents", "extracted_fields", "calculations", "flags", "risk_scores",
               "snapshots", "recommendations", "kev_judgments", "officer_reviews", "approvals", "outbox",
               "events", "audit_log"]
@@ -222,7 +223,7 @@ def main():
         costs = [(tokens_in * i + tokens_out * o) / 1e6 for i, o in plist]
         return min(costs), max(costs)
 
-    official = {k: v for k, v in per_application.items() if "shadow" not in k and "chat" not in k}
+    official = {k: v for k, v in per_application.items() if "chat" not in k}
     lo = hi = 0.0
     lines_cost = []
     for k, v in official.items():
@@ -230,8 +231,6 @@ def main():
         a, b = price(v["input_tokens"], v["output_tokens"], plist)
         lo, hi = lo + a, hi + b
         lines_cost.append((k, v, a, b))
-    shadow = per_application.get("qwen Mode A (shadow)")
-    shadow_cost = price(shadow["input_tokens"], shadow["output_tokens"], qp) if shadow else None
     chat_q = len(chat) or 1
     chat_cost = price(chat_calls["input_tokens"] / chat_q, chat_calls["output_tokens"] / chat_q, qp)
     wage = prices["wage"]
@@ -241,6 +240,7 @@ def main():
         "completed": len(completed), "model_operations_per_application": per_application,
         "chat_per_question": {k: round(v / chat_q, 1) for k, v in chat_calls.items()},
         "chat_questions": chat, "step_seconds_median": {k: med(v) for k, v in step_seconds.items()},
+        "per_application_rows": app_rows,
         "processing_seconds": {"median": med(processing), "slowest": max(processing) if processing else None},
         "full_case_seconds": {"median": med(full_case), "slowest": max(full_case) if full_case else None},
         "officer_review_seconds_test": {"median": med(review), "n": len(review)},
@@ -249,8 +249,6 @@ def main():
         "upload_bytes_per_application": round(upload_bytes / n),
         "external_actions_per_application": {k: round(v / n, 2) for k, v in effects.items()},
         "cost_per_application_usd": {"official_low": round(lo, 6), "official_high": round(hi, 6),
-                                     "shadow_mode_a_low": shadow_cost and round(shadow_cost[0], 6),
-                                     "shadow_mode_a_high": shadow_cost and round(shadow_cost[1], 6),
                                      "chat_question_low": round(chat_cost[0], 6),
                                      "chat_question_high": round(chat_cost[1], 6),
                                      "officer_review_test": round(review_h * wage["median_hourly"], 4)},
@@ -266,18 +264,13 @@ def main():
     (out / "cost_model.json").write_text(json.dumps(result, indent=1, default=str))
     L = [f"# Measured quantities and cost model ({result['date']})", "",
          f"{n} sample applications through the inbox, the worker (Kev official, hybrid extraction), a "
-         f"scripted officer approval on page 4, and the outbox; {len(completed)} completed. The first "
-         f"{min(args.shadow, n)} also ran Qwen Mode A as the shadow mode.", "",
+         f"scripted officer approval on page 4, and the outbox; {len(completed)} completed.", "",
          "## Model operations per application", "",
          "| Operation | Calls | Input tokens | Output tokens | Images | Retries | Seconds | Price range (USD) |",
          "|---|---|---|---|---|---|---|---|"]
     for k, v, a, b in lines_cost:
         L.append(f"| {k} | {v['calls']} | {v['input_tokens']} | {v['output_tokens']} | {v['images']} | "
                  f"{v['retries']} | {v['seconds']} | {a:.6f} to {b:.6f} |")
-    if shadow:
-        L.append(f"| qwen Mode A (shadow, per shadowed application) | {shadow['calls']} | {shadow['input_tokens']} | "
-                 f"{shadow['output_tokens']} | 0 | {shadow['retries']} | {shadow['seconds']} | "
-                 f"{shadow_cost[0]:.6f} to {shadow_cost[1]:.6f} |")
     cq = result["chat_per_question"]
     L += [f"| chat assistant (per question) | {cq['calls']} | {cq['input_tokens']} | {cq['output_tokens']} | 0 | | | "
           f"{chat_cost[0]:.6f} to {chat_cost[1]:.6f} |", "",

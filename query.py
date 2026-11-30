@@ -75,7 +75,7 @@ SOURCES: dict[str, tuple[str, dict, set, str]] = {
     "recommendations": ("recommendations", _cols("recommendation", "mode", "official",
                                                  "passed_validation", "marked_for_additional_review",
                                                  "confidence"),
-                        {"confidence"}, "recommendation records (official and shadow)"),
+                        {"confidence"}, "recommendation records"),
     "flags": ("flags", _cols("code", "source", "severity"), set(), "rule, consistency and pattern flags"),
     "officer_reviews": ("officer_reviews", _cols("decision", "role"), set(), "officer decisions"),
     "approvals": ("approvals", _cols("action", "target", "decision", "role"), set(), "approvals of external actions"),
