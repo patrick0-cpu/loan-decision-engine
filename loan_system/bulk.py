@@ -171,7 +171,12 @@ def _event_taken_other(s: Session, event_id: str) -> bool:
 
 
 def start(engine, batch_id: str, max_workers: int, who: str = "") -> int:
-    """Record one application_submitted event per staged (valid) set. Returns how many."""
+    """Record one application_submitted event per staged (valid) set. Returns how many.
+    Refused while the emergency stop is on."""
+    from loan_system import emergency
+    with Session(engine) as s:
+        if emergency.active(s):
+            raise RuntimeError("the emergency stop is on: no new application can be started")
     with Session(engine) as s:
         ids = [r.id for r in s.scalars(select(StagedApplication).where(
             StagedApplication.batch_id == batch_id, StagedApplication.status == "staged")
@@ -182,6 +187,10 @@ def start(engine, batch_id: str, max_workers: int, who: str = "") -> int:
 def run_again(engine, batch_id: str, max_workers: int, who: str = "",
               row_ids: Optional[list[int]] = None) -> int:
     """Submit the same sets again as new applications: event id <event_id>-run<N>."""
+    from loan_system import emergency
+    with Session(engine) as s:
+        if emergency.active(s):
+            raise RuntimeError("the emergency stop is on: no new application can be started")
     new_ids = []
     with Session(engine) as s:
         all_runs = s.scalars(select(StagedApplication).where(StagedApplication.batch_id == batch_id)).all()

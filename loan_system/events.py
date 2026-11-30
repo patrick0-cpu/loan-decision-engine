@@ -22,7 +22,8 @@ def _db_time(dt) -> str:
 TYPES = ("application_submitted", "review_decision", "notice_approval", "rerun_checks",
          "resume_run", "mark_stopped", "cancel_action", "retry_action", "pause_sending",
          "resume_sending", "review_deadline", "approval_expired", "receiver_confirmation",
-         "workers_limit", "workers_pause", "workers_resume", "workers_selected")
+         "workers_limit", "workers_pause", "workers_resume", "workers_selected",
+         "emergency_stop", "emergency_resume")
 # Events that process an application: application workers take them (one application each).
 APPLICATION_TYPES = ("application_submitted", "rerun_checks", "resume_run")
 # Worker controls: the supervisor (run.py) applies them; no worker takes them.

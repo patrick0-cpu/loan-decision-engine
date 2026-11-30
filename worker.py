@@ -353,8 +353,21 @@ def handle_approval_expired(engine, ev: Event) -> int:
         return app.id
 
 
+def handle_emergency(engine, ev: Event) -> None:
+    """The emergency stop or its resume (the supervisor may apply it first; the claim is atomic)."""
+    from loan_system import emergency
+    with Session(engine) as s:
+        result = emergency.apply(s, ev)
+        s.commit()
+    if result.startswith("refused"):
+        raise Rejected(result)
+    return None
+
+
 HANDLERS = {
     "application_submitted": handle_application_submitted,
+    "emergency_stop": handle_emergency,
+    "emergency_resume": handle_emergency,
     "review_decision": handle_review_decision,
     "notice_approval": handle_notice_approval,
     "rerun_checks": handle_rerun,
@@ -423,7 +436,10 @@ def _handle(engine, ev: Event, verbose: bool) -> str:
 def cycle(engine, verbose: bool = False, role: str = "all") -> dict:
     """One cycle. `all`: every event type except worker controls; `main`: everything except
     application events and worker controls."""
-    exclude = events.SUPERVISOR_TYPES + (events.APPLICATION_TYPES if role == "main" else ())
+    from loan_system import emergency
+    with Session(engine) as s:
+        stopped = emergency.active(s)   # the emergency stop: no new application is started
+    exclude = events.SUPERVISOR_TYPES + (events.APPLICATION_TYPES if role == "main" or stopped else ())
     report = {"reclaimed": events.reclaim_stuck(engine), "inbox": ingest_inbox(engine),
               "timers": fire_timers(engine), "events": [], "outbox": []}
     while not stop_requested() and (
@@ -450,7 +466,12 @@ def run_applications(engine, verbose: bool = True) -> int:
     none is left (or when asked to stop between events). Returns how many it processed."""
     done = 0
     idle_checks = 0
+    from loan_system import emergency
     while not stop_requested():
+        with Session(engine) as s:
+            if emergency.active(s):   # finish nothing new: the current application is done
+                say("emergency stop: taking no new application")
+                break
         ev = events.claim_next(engine, only=events.APPLICATION_TYPES, worker_id=WORKER_ID)
         if ev is None:
             idle_checks += 1

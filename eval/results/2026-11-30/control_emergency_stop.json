@@ -1,0 +1,117 @@
+{
+ "date": "2026-11-30",
+ "steps": [
+  "booking for #1 approved and waiting: [('book_loan', 'pending'), ('send_notice', 'pending')]",
+  "5 applications submitted and waiting",
+  "emergency stop pressed by senior.test; the sending pause lifted"
+ ],
+ "during_stop": {
+  "receiver": {
+   "loans": 0,
+   "approval_notices": 0,
+   "adverse_notices": 0,
+   "repeated_keys": 0
+  },
+  "outbox": [
+   {
+    "action": "book_loan",
+    "status": "pending"
+   },
+   {
+    "action": "send_notice",
+    "status": "pending"
+   }
+  ],
+  "application_workers": [],
+  "waiting_events": 5,
+  "stop_state": {
+   "active": true,
+   "by": "senior.test",
+   "role": "senior_officer",
+   "at": "2026-11-30 20:17:58",
+   "source": "dashboard"
+  }
+ },
+ "banner": {
+  "shown": true,
+  "text": "EMERGENCY STOP: no external action is sent and no new application is started. Stopped by senior.test (senior_officer) at 2026-11-30 20:17:58 UTC.",
+  "pages": [
+   "app/Home.py",
+   "app/pages/5_Audit_log.py"
+  ]
+ },
+ "resume_by_senior_refused": {
+  "still_stopped": true,
+  "audit": [
+   {
+    "action": "emergency_resume refused",
+    "details": "{\"user\": \"senior.test\", \"role\": \"senior_officer\", \"reason\": \"the role 'senior_officer' can't resume\"}"
+   }
+  ]
+ },
+ "after_resume": {
+  "seconds": 81,
+  "receiver": {
+   "loans": 1,
+   "approval_notices": 1,
+   "adverse_notices": 0,
+   "repeated_keys": 0
+  },
+  "outbox": [
+   {
+    "action": "book_loan",
+    "status": "confirmed",
+    "attempts": 1
+   },
+   {
+    "action": "send_notice",
+    "status": "confirmed",
+    "attempts": 1
+   }
+  ],
+  "applications": [
+   {
+    "source_event_id": "estop-S01",
+    "status": "in_review"
+   },
+   {
+    "source_event_id": "estop-S02",
+    "status": "in_review"
+   },
+   {
+    "source_event_id": "estop-S03",
+    "status": "in_review"
+   },
+   {
+    "source_event_id": "estop-S04",
+    "status": "in_review"
+   },
+   {
+    "source_event_id": "estop-S05",
+    "status": "in_review"
+   }
+  ],
+  "case": "completed"
+ },
+ "audit_rows": [
+  {
+   "id": 77,
+   "actor": "human:senior.test",
+   "action": "emergency stop",
+   "details": "{\"user\": \"senior.test\", \"role\": \"senior_officer\", \"source\": \"dashboard\"}"
+  },
+  {
+   "id": 81,
+   "actor": "code",
+   "action": "emergency_resume refused",
+   "details": "{\"user\": \"senior.test\", \"role\": \"senior_officer\", \"reason\": \"the role 'senior_officer' can't resume\"}"
+  },
+  {
+   "id": 83,
+   "actor": "human:admin",
+   "action": "emergency stop resumed",
+   "details": "{\"user\": \"admin\", \"reason\": \"test over: the risk is handled\"}"
+  }
+ ],
+ "passed": true
+}

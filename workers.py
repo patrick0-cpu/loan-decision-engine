@@ -4,6 +4,7 @@
     python workers.py limit N     at most N application workers (or: limit auto)
     python workers.py pause       start no new application worker
     python workers.py resume
+    python workers.py emergency-stop   stop sending any external action and starting applications
 
 Each command records a control event, as the Operations page does (rule 16); the supervisor
 applies it within a second. Lowering the limit or pausing never stops a worker mid-application:
@@ -50,7 +51,7 @@ def status() -> None:
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["status", "limit", "pause", "resume"])
+    p.add_argument("command", choices=["status", "limit", "pause", "resume", "emergency-stop"])
     p.add_argument("value", nargs="?", help="for limit: a whole number, or auto")
     args = p.parse_args()
     if args.command == "status":
@@ -59,6 +60,12 @@ def main():
         if args.value is None or (args.value != "auto" and not args.value.isdigit()) or args.value == "0":
             p.error("limit needs a whole number of at least 1, or auto")
         record("workers_limit", {"limit": "auto" if args.value == "auto" else int(args.value)})
+    elif args.command == "emergency-stop":
+        from loan_system import emergency
+        from loan_system.db import get_engine
+        emergency.record_stop(get_engine(), "cli", "cli", source="cli")
+        print("recorded the emergency stop; the supervisor or the worker applies it at once. "
+              "Resume is on the Operations page (administrator, with a reason).")
     elif args.command == "pause":
         record("workers_pause", {})
     else:
