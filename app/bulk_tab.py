@@ -5,9 +5,9 @@ import pandas as pd
 import streamlit as st
 from sqlalchemy.orm import Session
 
-import bulk
-import events
-from db import Control
+from loan_system import bulk
+from loan_system import events
+from loan_system.db import Control
 from shared import engine, id_table
 
 
@@ -18,7 +18,7 @@ def _plan() -> dict:
         state = dict(row.value) if row and row.value else {}
     if state and not state.get("stopped") and time.time() - state.get("heartbeat", 0) < 10:
         return {**(state.get("plan") or {}), "live": True}
-    import resources
+    from loan_system import resources
     return {**resources.plan(engine()), "live": False}
 
 

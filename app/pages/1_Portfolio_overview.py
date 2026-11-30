@@ -9,7 +9,7 @@ from shared import REFERENCE_LINE, SERIES_1, SERIES_2, historical, page_layout, 
 st.set_page_config(page_title="Portfolio overview", page_icon="📊", layout="wide")
 page_layout()
 
-from calculations import DEFAULT_TERM_MONTHS, RULES  # noqa: E402
+from loan_system.calculations import DEFAULT_TERM_MONTHS, RULES  # noqa: E402
 
 SMALL = 100          # groups smaller than this are greyed out and labelled "small sample"
 INTENT_RING = "#bdbbb5"  # neutral: intents are identified by their text labels

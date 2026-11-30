@@ -42,7 +42,7 @@ perf = meta.get("performance")
 shapes = meta.get("shape_functions")
 if perf is None or shapes is None:
     st.info("This model was trained before performance and shape-function data were saved. "
-            "Retrain with `python train_ebm.py --target-means default` to see those graphs.")
+            "Retrain with `python scripts/train_ebm.py --target-means default` to see those graphs.")
 else:
     # 1. Performance
     st.subheader("Performance (test set)")
@@ -185,7 +185,7 @@ st.plotly_chart(style_bars(fig, height=60 + 28 * len(shown)), width="stretch", k
 st.caption("The EBM learns one shape function per feature plus pairwise interaction terms "
            "(shown as A × B).")
 
-import monitor  # noqa: E402
+from loan_system import monitor  # noqa: E402
 
 st.subheader("Fairness of waiting (review queue)")
 st.caption("Median hours from entering the review queue to the first officer decision (or until "

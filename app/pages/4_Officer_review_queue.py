@@ -8,12 +8,12 @@ from shared import (CONTEXT_KEY, engine, format_probability, page_layout, show_a
 st.set_page_config(page_title="Officer review queue", page_icon="👤", layout="wide")
 page_layout()
 
-import events  # noqa: E402
-import oversight  # noqa: E402
-import queue_priority  # noqa: E402
-from db import Application, ExtractedField, log  # noqa: E402
-from validation import GENERAL_REASONS  # noqa: E402
-from workflow import interrupted_after, interrupted_runs  # noqa: E402
+from loan_system import events  # noqa: E402
+from loan_system import oversight  # noqa: E402
+from loan_system import queue_priority  # noqa: E402
+from loan_system.db import Application, ExtractedField, log  # noqa: E402
+from loan_system.validation import GENERAL_REASONS  # noqa: E402
+from loan_system.workflow import interrupted_after, interrupted_runs  # noqa: E402
 
 DECISIONS = {"Approve": "approve", "Deny": "deny", "Request more information": "request_info"}
 REC_LABELS = {"approve": "🟢 approve", "deny": "🔴 deny", "refer": "🟡 refer"}

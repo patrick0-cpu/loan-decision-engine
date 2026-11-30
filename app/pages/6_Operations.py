@@ -10,14 +10,14 @@ from shared import engine, format_probability, id_table, page_layout
 st.set_page_config(page_title="Operations", page_icon="🛠️", layout="wide")
 page_layout()
 
-import events  # noqa: E402
-import monitor  # noqa: E402
-import oversight  # noqa: E402
-import queue_priority  # noqa: E402
-import receiver  # noqa: E402
-import timeline  # noqa: E402
-import timeline_chart  # noqa: E402
-from db import (Application, AuditLog, Control, Event, OutboxAction, utcnow)  # noqa: E402
+from loan_system import events  # noqa: E402
+from loan_system import monitor  # noqa: E402
+from loan_system import oversight  # noqa: E402
+from loan_system import queue_priority  # noqa: E402
+from loan_system import receiver  # noqa: E402
+from loan_system import timeline  # noqa: E402
+from loan_system import timeline_chart  # noqa: E402
+from loan_system.db import (Application, AuditLog, Control, Event, OutboxAction, utcnow)  # noqa: E402
 
 st.title("Operations")
 st.caption("Everything here is read from the database. Interventions are recorded as events; "
@@ -153,7 +153,7 @@ st.markdown("**Outbox actions by status:** " + (", ".join(f"{k} {v}" for k, v in
                                                or "none") + (" · **sending is PAUSED**" if paused else ""))
 
 # ------------------------------------------------------------------ review time and chat cost
-import operating_cost  # noqa: E402
+from loan_system import operating_cost  # noqa: E402
 
 with Session(engine()) as s:
     rc = operating_cost.review_cost(s)

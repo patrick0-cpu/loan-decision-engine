@@ -10,11 +10,11 @@ page_layout()
 
 from pathlib import Path  # noqa: E402
 
-import events  # noqa: E402
-import settings  # noqa: E402
-from db import Applicant, Application, Event  # noqa: E402
-from documents import MAX_BYTES  # noqa: E402
-from workflow import PROFILE  # noqa: E402
+from loan_system import events  # noqa: E402
+from loan_system import settings  # noqa: E402
+from loan_system.db import Applicant, Application, Event  # noqa: E402
+from loan_system.documents import MAX_BYTES  # noqa: E402
+from loan_system.workflow import PROFILE  # noqa: E402
 
 st.title("Score an applicant")
 st.caption("Neither are "

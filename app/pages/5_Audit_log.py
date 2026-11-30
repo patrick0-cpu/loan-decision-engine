@@ -10,7 +10,7 @@ from shared import engine, page_layout
 st.set_page_config(page_title="Audit log", page_icon="📜", layout="wide")
 page_layout()
 
-from db import AuditLog  # noqa: E402
+from loan_system.db import AuditLog  # noqa: E402
 
 st.title("Audit log")
 st.caption("Read-only. Every action by the code, the model, and loan officers, newest first. "

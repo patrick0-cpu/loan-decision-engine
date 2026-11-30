@@ -225,7 +225,7 @@ class Supervisor:
 
     def school_server(self) -> None:
         sys.path.insert(0, str(ROOT))
-        import llm
+        from loan_system import llm
         t0 = time.time()
         means = "chat and the vision fallback unavailable"
         if not llm.available():
@@ -326,12 +326,12 @@ class Supervisor:
     def _db(self):
         if self.engine is None:
             sys.path.insert(0, str(ROOT))
-            from db import get_engine
+            from loan_system.db import get_engine
             self.engine = get_engine()
         return self.engine
 
     def refresh_plan(self) -> None:
-        import resources
+        from loan_system import resources
         main = self.children.get("worker-main")
         self.plan = resources.plan(self._db(), setting("KEV_BASE_URL", "http://localhost:8000"),
                                    limit_override=self.limit_override)
@@ -341,9 +341,9 @@ class Supervisor:
 
     def apply_controls(self) -> None:
         """Worker controls are events the dashboard or workers.py recorded (rule 16)."""
-        import events
+        from loan_system import events
         from sqlalchemy.orm import Session
-        from db import Control, log as audit, utcnow
+        from loan_system.db import Control, log as audit, utcnow
         engine = self._db()
         while (ev := events.claim_next(engine, only=events.SUPERVISOR_TYPES, worker_id="supervisor")) is not None:
             who = (ev.payload or {}).get("by") or (ev.payload or {}).get("officer") or ev.source
@@ -395,7 +395,7 @@ class Supervisor:
                 "SELECT DISTINCT worker_id FROM events WHERE status = 'processing' AND worker_id IS NOT NULL"))}
 
     def manage_workers(self) -> None:
-        import events
+        from loan_system import events
         engine = self._db()
         for wid, child in list(self.app_workers.items()):
             if not child.alive():
@@ -406,7 +406,7 @@ class Supervisor:
                 except OSError:
                     pass
             else:
-                import resources
+                from loan_system import resources
                 gb = resources.process_gb(child.pid)
                 if gb and gb > self.peak_worker_gb:
                     self.peak_worker_gb = gb
@@ -442,7 +442,7 @@ class Supervisor:
 
     def publish_state(self) -> None:
         from sqlalchemy.orm import Session
-        from db import Control, utcnow
+        from loan_system.db import Control, utcnow
         busy = self._busy()
         from sqlalchemy import text
         with self._db().connect() as c:
@@ -510,7 +510,7 @@ class Supervisor:
         t0 = time.time()
         while time.time() - t0 < grace and any(c.alive() for c in workers.values()):
             time.sleep(0.3)
-        import events
+        from loan_system import events
         for wid, child in workers.items():
             if child.alive():
                 child.stop()
@@ -541,7 +541,7 @@ class Supervisor:
         if self.engine is not None:
             try:
                 from sqlalchemy.orm import Session
-                from db import Control
+                from loan_system.db import Control
                 with Session(self.engine) as s:
                     row = s.get(Control, "supervisor_state")
                     if row is not None:
@@ -561,7 +561,7 @@ def status() -> None:
     print(f"{'dashboard':10} {'answers at' if answers(f'http://localhost:{port}/_stcore/health') else 'not answering at'} http://localhost:{port}")
     try:
         from sqlalchemy.orm import Session
-        from db import Control, get_engine
+        from loan_system.db import Control, get_engine
         with Session(get_engine()) as s:
             row = s.get(Control, "supervisor_state")
             state = row.value if row else None

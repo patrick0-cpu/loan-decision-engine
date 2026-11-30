@@ -928,47 +928,50 @@ by rules, and the officer decides. Tested in the Milestone 3 cases ("Kev stopped
 approval still executed once).
 
 ```
-loan_system/
-├── db.py               SQLAlchemy models, get_engine() (SQLite settings, migrations, triggers), log()
-├── settings.py         The configurable settings and their duration overrides
-├── state_machine.py    Application states, allowed transitions, transition()
-├── events.py           Events: record (dedupe by event_id), claim, reclaim, finish
-├── worker.py           The worker: inbox, timers, events, outbox (python worker.py [--once])
-├── run.py              The supervisor: starts and watches every process, one terminal
-├── workers.py          Worker controls from a second terminal (status, limit, pause, resume)
-├── bulk.py             Bulk intake: staged application sets, Start, Run again
-├── doc_check.py        The document check: d1 2B per page, confirmed by code
-├── reports.py          The review tool: facts by code, text by the chat model, an HTML file
-├── resources.py        Measured resources, the worker limit and the suggested number
-├── workflow.py         Steps 1 to 9 in order, resume, re-run
-├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback
-├── document_reader.py  Qwen vision reader and step 3 validation
-├── consistency.py      Consistency checks across documents
-├── calculations.py     Financial Calculator and rule checks (RULES)
-├── risk_scorer.py      RiskScorer and latest_model_path()
-├── snapshot.py         Input snapshot, hash, case_summary
-├── decision.py         Decision modes: Kev (official), Qwen Mode A (evaluation only)
-├── kev.py              Kev 4B client, kev_judgments, the kev_scores_wide view
-├── coordinator.py      A-tools: the tool-calling Coordinator over the snapshot (evaluation only)
-├── validation.py       Number check, step 8 output validation, step 9 gatekeeper
-├── oversight.py        Roles, proposals, notices, approvals, decisions
-├── outbox.py           Executing approved actions safely
-├── queue_priority.py   The one review queue: rule tiers, Kev scores, aging
-├── monitor.py          The Operations monitor and the waiting-time fairness aggregate
-├── operating_cost.py   Live review time and chat cost for the Operations page (from audit_log)
-├── timeline.py, timeline_chart.py   The run timeline
-├── llm.py              The one client for the school LLM server (Ollama API)
-├── tracing.py          Optional MLflow tracing (no-op unless MLFLOW_ENABLED=true)
-├── assistant.py, query.py           The chat assistant and query_data
-├── documents.py        Document storage (uploads/<application_id>/), SHA-256, page rendering
-├── receiver/           Simulated external systems (notice service, core banking), own receiver.db
-├── train_ebm.py, load_data.py (provided), make_samples.py
-├── eval/               run_cases.py, run_m3_cases.py, speed_test.py, compare_m3.py,
-│                       run_query_eval.py, cost_model.py, query_questions.json, prices/, results/
-├── app/                Home.py, shared.py, pages/1_ to 6_ (the dashboard)
-├── samples/            Fictional sample documents marked SAMPLE (committed)
-├── docs/               Timeline images, the fairness-of-waiting test screenshot, production.md
-├── models/, models_experiments/, uploads/, inbox/, .run/   (git-ignored)
+loan_system/                 the repository
+├── run.py               The supervisor: starts and watches every process, one terminal
+├── worker.py            A worker: inbox, timers, events, outbox (python worker.py [--once], or run.py's roles)
+├── workers.py           Worker controls from a second terminal (status, limit, pause, resume)
+├── load_data.py         Loads the dataset into loans.db (provided)
+├── loan_system/         The system's modules (a package; imported as loan_system.<module>)
+│   ├── db.py                SQLAlchemy models, get_engine() (SQLite settings, migrations, triggers), log()
+│   ├── settings.py          The configurable settings and their duration overrides
+│   ├── state_machine.py     Application states, allowed transitions, transition()
+│   ├── events.py            Events: record (dedupe by event_id), claim by type and worker, reclaim, release
+│   ├── resources.py         Measured resources, the worker limit and the suggested number
+│   ├── bulk.py              Bulk intake: staged application sets, Start, Run again
+│   ├── workflow.py          Steps 1 to 9 in order, resume, re-run
+│   ├── extraction.py        Step 2: text layer, OCR, label parser, vision fallback
+│   ├── document_reader.py   Qwen vision reader and step 3 validation
+│   ├── doc_check.py         The document check: d1 2B per page, confirmed by code
+│   ├── consistency.py       Consistency checks across documents
+│   ├── calculations.py      Financial Calculator and rule checks (RULES)
+│   ├── features.py          The risk model's features and the protected attributes it never uses
+│   ├── risk_scorer.py       RiskScorer and latest_model_path()
+│   ├── snapshot.py          Input snapshot, hash, case_summary
+│   ├── decision.py          Decision modes: Kev (official), Qwen Mode A (evaluation only)
+│   ├── kev.py               Kev 4B client, kev_judgments, the kev_scores_wide view
+│   ├── coordinator.py       A-tools: the tool-calling Coordinator over the snapshot (evaluation only)
+│   ├── validation.py        Number check, step 8 output validation, step 9 gatekeeper
+│   ├── oversight.py         Roles, proposals, notices, approvals, decisions
+│   ├── outbox.py            Executing approved actions safely
+│   ├── queue_priority.py    The one review queue: rule tiers, Kev scores, aging
+│   ├── monitor.py           The Operations monitor and the waiting-time fairness aggregate
+│   ├── operating_cost.py    Live review time and chat cost for the Operations page (from audit_log)
+│   ├── timeline.py, timeline_chart.py   The run timeline
+│   ├── llm.py               The one client for the school LLM server (Ollama API), tool-capable models
+│   ├── tracing.py           Optional MLflow tracing (no-op unless MLFLOW_ENABLED=true)
+│   ├── assistant.py, query.py, reports.py   The chat assistant, query_data, the review tool
+│   ├── documents.py         Document storage (uploads/<application_id>/), SHA-256, page rendering
+│   └── receiver/            Simulated external systems (notice service, core banking), own receiver.db
+├── scripts/             train_ebm.py (train the EBM), make_samples.py (the sample documents)
+├── app/                 Home.py, shared.py, bulk_tab.py, pages/1_ to 6_ (the dashboard)
+├── eval/                run_cases.py, run_m3_cases.py, speed_test.py, compare_m3.py, run_query_eval.py,
+│                        cost_model.py, latency.py, query_questions.json, prices/, results/
+├── samples/             Fictional sample documents marked SAMPLE (committed)
+├── test_profiles/       doc_check/: five test applications for the document check (committed)
+├── docs/                production.md, benchmarks.md, timeline images, screenshots
+├── models/, models_experiments/, uploads/, inbox/, staging/, reports/, mlflow/, .run/   (git-ignored)
 └── requirements.txt, .env.example
 ```
 
@@ -1306,7 +1309,7 @@ different deposits claim (deposits higher than one pay period would explain).
 
 ### Test data
 
-`make_samples.py` builds the test documents from `historical_loans`. Everything below is read
+`scripts/make_samples.py` builds the test documents from `historical_loans`. Everything below is read
 from that script.
 
 - **What a sample is.** One fictional applicant with a one-page pay stub and a two-page bank
@@ -1343,7 +1346,7 @@ from that script.
   and pattern review are meant to catch.
 - **New samples S21 to S25 (Phase 3)**, written after the originals with their own seed
   (`--new-seed 2026`, from rows the originals didn't use), so S01 to S20 and their random values
-  never change; `python make_samples.py --only-new` writes only these. S21 to S23 use a
+  never change; `python scripts/make_samples.py --only-new` writes only these. S21 to S23 use a
   **different layout** (other labels and order: "Payment date", "Pay schedule: Every two weeks",
   "Gross earnings" with this-period and year-to-date columns, a one-page statement with
   "Beginning balance", "Deposits and credits", month-name dates and deposits naming the payer;
@@ -1387,7 +1390,7 @@ measurements of `qwen3.5:35b` with `keep_alive` and the startup warm-up.
 | 3 Extraction validation | Parsed or vision values; page count | Check schema, types, pay period, dates, pages; compute annual income = gross pay × periods per year | `extracted_fields` (value, page, confidence, `method`, `extraction_model`, `needs_review`), an `annual_income` row computed by code, and the statement's `transactions` row; audit `extraction_validation` (with the method per field) | Any failed check or null required field: `needs_review = True`. On a re-run: annual income recomputed from the current fields as a new row |
 | 4 Financial Calculator | Stored form values | `run_calculations`: loan-to-income, monthly payment, payment-to-income | `calculations` (metric, value, inputs, formula, assumptions); audit `calculations` | Income ≤ 0 or missing: ratios `None`; no term: 36 months assumed and recorded |
 | 5a Rule and consistency checks | Form values, calculations, documented income (pay stub `annual_income`), extracted fields and statement transactions | `check_rules` against `RULES`; `consistency.check` | `flags` (`source = rule` or `consistency`, severity, evidence with value and limit); audit `rule_check` and `consistency_check` (what each check saw, or why it couldn't run) | None needed: deterministic code |
-| 6 Risk Scorer | Form values (the 8 model features) | `RiskScorer.score` with the EBM in `models/` | `risk_scores` (model version, probability, contribution per term); audit `risk_scoring` | Missing feature: error; the scorer refuses a model whose features differ from `train_ebm.FEATURES` |
+| 6 Risk Scorer | Form values (the 8 model features) | `RiskScorer.score` with the EBM in `models/` | `risk_scores` (model version, probability, contribution per term); audit `risk_scoring` | Missing feature: error; the scorer refuses a model whose features differ from `loan_system.features.FEATURES` |
 | 6b Input snapshot | The current run's stored results | `snapshot.build`, `case_summary` | `snapshots` (data, hash); audit `snapshot` | Built once per run; Re-run checks builds a new one (new hash), so earlier approvals no longer match |
 | 7 Decision | The snapshot (its case summary) only | Kev: Q1 to Q3 in one `/v1/systemone` request | `kev_judgments` (one row per keyword); audit `kev request`, `decision recorded` | Kev error: 1 retry on a connection error or timeout, then `KEV_UNAVAILABLE`, recommendation `refer`. Qwen: fixable reply 1 retry |
 | 8 Output validation | Answer; the snapshot and the case summary (and Kev's scores) as number sources; flags; probability | `validate_recommendation` | Audit `output_validation` (failures, attempts, mode) | `VALIDATION_FAILED`, recommendation kept |
@@ -1513,9 +1516,9 @@ pip install -r requirements.txt
 
 copy .env.example .env          # then fill in the values (never commit .env)
 python load_data.py                          # once: loads 45,000 rows into loans.db
-python train_ebm.py --check                  # confirm loan_status = 1 means default
-python train_ebm.py --target-means default   # train the main model (variant c, under a minute)
-python make_samples.py --only-new            # samples/ is committed; this rewrites only S21 onward
+python scripts/train_ebm.py --check          # confirm loan_status = 1 means default
+python scripts/train_ebm.py --target-means default   # train the main model (variant c, under a minute)
+python scripts/make_samples.py --only-new    # samples/ is committed; this rewrites only S21 onward
 
 # llama-server (llama.cpp) must be on the PATH: run.py starts Kev 4B and d1 2B with it
 
@@ -1633,7 +1636,7 @@ limits with their defaults (`KEV_TIMEOUT_SECONDS` 60, `D1_TIMEOUT_SECONDS` 120,
 `EVENT_CLAIM_TIMEOUT_MINUTES` 15, `RECEIVER_RETRY_DELAY_SECONDS` 2) and folders (`INBOX_DIR`,
 `UPLOADS_DIR`, `STAGING_DIR`, `REPORTS_DIR`, `MLFLOW_TRACKING_URI`) are listed in `.env.example`.
 
-`make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
+`scripts/make_samples.py` wrote the 20 original fictional pay stubs and bank statements (5 with a planted
 income mismatch) and `answer_key.json`; `--only-new` writes S21 onward and
 `answer_key_new.json` without touching them. `eval/run_cases.py` needs them (see
 [`eval/README.md`](eval/README.md)). `INTERRUPTED_AFTER_MINUTES` (default 15) sets when a stalled

@@ -30,14 +30,14 @@ from typing import Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-import events
-import llm
-import outbox
-import settings
-from db import (Application, Approval, Control, Event, OutboxAction, get_engine, log,
+from loan_system import events
+from loan_system import llm
+from loan_system import outbox
+from loan_system import settings
+from loan_system.db import (Application, Approval, Control, Event, OutboxAction, get_engine, log,
                 run_context, utcnow)
-from oversight import DecisionRefused, apply_decision, apply_notice_approval
-from state_machine import TransitionRejected, transition
+from loan_system.oversight import DecisionRefused, apply_decision, apply_notice_approval
+from loan_system.state_machine import TransitionRejected, transition
 
 WORKER_ACTOR = "code"
 WORKER_ID: Optional[str] = None  # set by main(); stored on every event this worker claims
@@ -133,7 +133,7 @@ def fire_timers(engine) -> list[str]:
 # ----------------------------------------------------------------------------- handlers
 
 def _scorer():
-    from risk_scorer import RiskScorer, latest_model_path
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
     return RiskScorer(latest_model_path())
 
 
@@ -143,7 +143,7 @@ def _llm_model() -> tuple[bool, Optional[str]]:
 
 
 def handle_application_submitted(engine, ev: Event) -> Optional[int]:
-    from workflow import RUNNING_STATUSES, continue_application, start_application
+    from loan_system.workflow import RUNNING_STATUSES, continue_application, start_application
     with Session(engine) as s:
         existing = s.scalars(select(Application).where(
             Application.source_event_id == ev.event_id)).first()
@@ -165,7 +165,7 @@ def handle_application_submitted(engine, ev: Event) -> Optional[int]:
                                         applicant_id=p.get("applicant_id"),
                                         source_event_id=ev.event_id)
     if p.get("staged_id"):  # bulk intake: the staged row shows the application id
-        import bulk
+        from loan_system import bulk
         bulk.link_application(engine, p["staged_id"], app_id)
     if not missing:
         try:
@@ -217,7 +217,7 @@ def handle_notice_approval(engine, ev: Event) -> int:
 
 
 def handle_rerun(engine, ev: Event) -> int:
-    from workflow import rerun_checks
+    from loan_system.workflow import rerun_checks
     with Session(engine) as s:
         app_id = _app(s, ev).id
     ok, model = _llm_model()
@@ -230,7 +230,7 @@ def handle_rerun(engine, ev: Event) -> int:
 
 
 def handle_resume(engine, ev: Event) -> int:
-    from workflow import RUNNING_STATUSES, resume
+    from loan_system.workflow import RUNNING_STATUSES, resume
     with Session(engine) as s:
         app = _app(s, ev)
         if app.status not in RUNNING_STATUSES:
@@ -243,7 +243,7 @@ def handle_resume(engine, ev: Event) -> int:
 
 
 def handle_mark_stopped(engine, ev: Event) -> int:
-    from workflow import mark_stopped
+    from loan_system.workflow import mark_stopped
     with Session(engine) as s:
         app_id = _app(s, ev).id
     try:

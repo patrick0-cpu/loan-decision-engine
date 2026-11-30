@@ -19,8 +19,8 @@ sys.path.insert(0, str(ROOT))
 
 
 def record(kind: str, payload: dict) -> None:
-    import events
-    from db import get_engine
+    from loan_system import events
+    from loan_system.db import get_engine
     ev, _ = events.record(get_engine(), events.new_event_id("workers"), kind, "cli",
                           {**payload, "by": "cli"}, actor="cli")
     print(f"recorded {kind} {payload or ''} (event {ev.event_id}); the supervisor applies it")
@@ -28,7 +28,7 @@ def record(kind: str, payload: dict) -> None:
 
 def status() -> None:
     from sqlalchemy.orm import Session
-    from db import Control, get_engine
+    from loan_system.db import Control, get_engine
     with Session(get_engine()) as s:
         row = s.get(Control, "supervisor_state")
         state = row.value if row else None

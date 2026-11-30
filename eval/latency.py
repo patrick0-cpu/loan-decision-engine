@@ -42,7 +42,7 @@ def copy_db(work: Path) -> None:
 
 def streamed(model: str, keep_alive) -> dict:
     """One streamed request; returns ttfb, total, load seconds."""
-    import llm
+    from loan_system import llm
     cfg = llm.settings()
     payload = {"model": model, "stream": True, "think": False,
                "messages": [{"role": "user", "content": "Reply with one word: hello."}],
@@ -85,7 +85,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="loan_latency_"))
     copy_db(work)
     sys.path.insert(0, str(ROOT))
-    import llm
+    from loan_system import llm
     keep = None if args.no_keep_alive else llm.settings()["keep_alive"]
     out = {"model": args.model, "label": args.label, "keep_alive_sent": keep,
            "at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
@@ -109,7 +109,7 @@ def main():
     (res / f"latency_{args.label}.json").write_text(json.dumps(out, indent=1))
     try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
         sys.path.insert(0, str(ROOT))
-        from tracing import log_result_file
+        from loan_system.tracing import log_result_file
         log_result_file("latency", res / f"latency_{args.label}.json")
     except Exception:  # noqa: BLE001
         pass

@@ -411,3 +411,38 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
 - Decisions: none.
 - Problems: none.
 
+## Part I. File organization
+
+### I. A clearer layout — ✅ Done
+- Proposal and mapping (old → new, all moves with `git mv`, so history is kept):
+  | Old | New |
+  |---|---|
+  | `assistant.py`, `bulk.py`, `calculations.py`, `consistency.py`, `coordinator.py`, `db.py`, `decision.py`, `doc_check.py`, `document_reader.py`, `documents.py`, `events.py`, `extraction.py`, `kev.py`, `llm.py`, `monitor.py`, `operating_cost.py`, `outbox.py`, `oversight.py`, `query.py`, `queue_priority.py`, `reports.py`, `resources.py`, `risk_scorer.py`, `settings.py`, `snapshot.py`, `state_machine.py`, `timeline.py`, `timeline_chart.py`, `tracing.py`, `validation.py`, `workflow.py` | `loan_system/<same name>.py` (a package, imported as `loan_system.<module>`) |
+  | `receiver/` | `loan_system/receiver/` |
+  | `train_ebm.py` | `scripts/train_ebm.py` (its `FEATURES` and `PROTECTED` lists moved to the new `loan_system/features.py`, which the scorer imports) |
+  | `make_samples.py` | `scripts/make_samples.py` |
+  | `run.py`, `worker.py`, `workers.py`, `load_data.py` | unchanged (the entry points stay at the root, so `python run.py` and the other commands keep their form; `load_data.py` is not modified) |
+  | `app/`, `eval/`, `docs/`, `samples/`, `test_profiles/` | unchanged |
+- Test: every Python file compiles; all 34 package modules import; the EBM loads from the new
+  paths (`ebm-20261011T230951Z`) and the project root resolves to the repository (`db`,
+  `settings`, `resources`, `operating_cost`, `tracing`, `risk_scorer`, the receiver and
+  `train_ebm` find `.env`, `models/`, `receiver.db`); `--help` of every script and eval script;
+  `scripts/train_ebm.py --check` (loan_status = 1 is default); `scripts/make_samples.py` into a temp
+  folder reproduced all 41 original files byte for byte (`samples/originals.sha256`); all 7 pages
+  render; `python run.py` started (Kev and d1 reused, worker-main, Streamlit) and stopped cleanly
+  with Ctrl+C; `workers.py status` and `run.py status` work; Milestone 3 cases 9 of 9; `eval/run_cases.py` 6 of 6.
+- Changes: imports rewritten in every module, entry point, dashboard page and eval script (only
+  `import` and `from` statements, never strings); project-root paths of the moved modules one level
+  up; `scripts/` put the project root on the import path; the commands named in messages and
+  docstrings (`python scripts/train_ebm.py`, `python scripts/make_samples.py`).
+- README sections changed: the file tree, "Setup" (commands), "Test data", "Step contracts";
+  `eval/README.md`.
+- Decisions: the entry points stay at the root rather than in `scripts/`, because `run.py` and the
+  tests start `worker.py` by path and the documented commands keep working unchanged; the
+  dashboard keeps its folder name (`app/`); `train_ebm.py` became a script, so the feature list it
+  shared with the scorer moved into the package.
+- Problems: `risk_scorer` imported `FEATURES` from `train_ebm`, which the first rewrite didn't
+  cover (it moved to `scripts/`); fixed with `loan_system/features.py`. `eval/run_query_eval.py`
+  has no `--help`, so the smoke test started a full query evaluation (on a database copy); it was
+  stopped.
+

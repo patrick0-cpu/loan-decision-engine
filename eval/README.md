@@ -21,7 +21,7 @@ receives test rows.
 
 ```powershell
 # samples/ is committed (S01 to S25, answer_key.json, answer_key_new.json)
-python train_ebm.py --target-means default     # a trained model in models/
+python scripts/train_ebm.py --target-means default     # a trained model in models/
 ```
 
 The LLM cases also need the school server settings in `.env` (see the main README).

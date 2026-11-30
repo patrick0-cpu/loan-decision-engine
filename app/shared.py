@@ -15,8 +15,8 @@ import plotly.graph_objects as go  # noqa: E402
 from plotly.subplots import make_subplots  # noqa: E402
 import streamlit as st  # noqa: E402
 
-from db import Application, get_engine, load_historical  # noqa: E402
-from risk_scorer import RiskScorer, latest_model_path  # noqa: E402
+from loan_system.db import Application, get_engine, load_historical  # noqa: E402
+from loan_system.risk_scorer import RiskScorer, latest_model_path  # noqa: E402
 
 # Chart colors (validated reference palette). Risk direction uses the blue <-> red diverging pair.
 SERIES_1 = "#2a78d6"   # blue
@@ -57,7 +57,7 @@ def engine():
     e = get_engine()
     import os
     from sqlalchemy.orm import Session as _Session
-    from db import log as _log
+    from loan_system.db import log as _log
     with _Session(e) as s:  # a dashboard start is recorded, so run timelines show restarts
         _log(s, "dashboard", "code", "dashboard started", None, pid=os.getpid())
         s.commit()
@@ -97,14 +97,14 @@ def baseline_log_odds(model_version: str) -> float | None:
 @st.cache_data(ttl=60, show_spinner=False)
 def llm_status() -> tuple[bool, str]:
     """(server reachable, active model name), rechecked at most once a minute."""
-    import llm
+    from loan_system import llm
 
     return llm.available(), llm.active_model()
 
 
 def no_model_warning():
-    st.warning("No trained model yet. Run `python train_ebm.py --check`, then "
-               "`python train_ebm.py --target-means default`, and reload this page.")
+    st.warning("No trained model yet. Run `python scripts/train_ebm.py --check`, then "
+               "`python scripts/train_ebm.py --target-means default`, and reload this page.")
 
 
 def latest(rows):
@@ -321,8 +321,8 @@ def other_applications(app: Application) -> pd.DataFrame:
 
 def applicable_rule(flag) -> str:
     """The rule behind a flag, with its limit (D3)."""
-    import consistency
-    from calculations import RULES
+    from loan_system import consistency
+    from loan_system.calculations import RULES
     texts = {
         "INCOME_MISSING": "Income must be greater than 0.",
         "PAYMENT_TO_INCOME_HIGH": f"Payment-to-income must be below {RULES['max_payment_to_income']} "
@@ -366,7 +366,7 @@ def applicable_rule(flag) -> str:
 def show_oversight(app: Application):
     """What the reviewer sees before approving (D3): the proposed action, the evidence, the
     rule behind each flag, conflicts, the full notice text, and the approval history."""
-    import oversight
+    from loan_system import oversight
     snap = app.current_snapshot
     st.markdown("##### What you are asked to approve")
     if app.status == "denied":
@@ -394,7 +394,7 @@ def show_oversight(app: Application):
     with st.expander("Full notice text", expanded=False):
         st.code(prop["notice_text"], language="text")
     if oversight.needs_second_approval(app) and prop["kind"] == "approve":
-        import settings as _settings
+        from loan_system import settings as _settings
         st.info(f"The loan is above ${_settings.number('SECOND_APPROVAL_ABOVE'):,.0f}: a senior "
                 "officer must approve too before anything is booked.", icon="👥")
     conflicts = oversight.conflicts(app)
@@ -428,7 +428,7 @@ def show_oversight(app: Application):
 
 
 def settings_duration_text(base: str) -> str:
-    import settings as _settings
+    from loan_system import settings as _settings
     seconds = _settings.duration(base).total_seconds()
     return f"{seconds / 3600:g} hours" if seconds >= 3600 else f"{seconds / 60:g} minutes"
 
@@ -439,7 +439,7 @@ REC_ICONS = {"approve": "🟢", "deny": "🔴", "refer": "🟡"}
 
 def show_documents(app: Application):
     """Documents with a view/download button, hash check, and extracted fields."""
-    from documents import file_path, hash_matches
+    from loan_system.documents import file_path, hash_matches
 
     docs = sorted(app.documents, key=lambda d: d.id)
     st.markdown("##### Documents and extracted fields")
@@ -516,7 +516,7 @@ def kev_score_row(application_id: int) -> dict:
 
 def kev_level(keyword: str, score: float):
     """'amber' when a Kev score asks for attention, from fixed thresholds (like the monitor)."""
-    import settings
+    from loan_system import settings
     t = settings.number("KEV_ATTENTION_THRESHOLD")
     if keyword.startswith("consistent_"):
         return "amber" if score <= 1 - t else None
@@ -685,13 +685,13 @@ def page_layout():
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _tool_models() -> dict:
-    import llm
+    from loan_system import llm
     return llm.tool_models()
 
 
 @st.cache_data(ttl=20, show_spinner=False)
 def _loaded_models() -> list[str]:
-    import llm
+    from loan_system import llm
     return [m["name"] for m in llm.loaded_models(timeout=5)]
 
 
@@ -823,7 +823,7 @@ def show_query(q: dict):
 
 
 def chat_panel():
-    from assistant import ask
+    from loan_system.assistant import ask
 
     st.markdown(CHAT_CSS, unsafe_allow_html=True)
     ok, model_name = llm_status()

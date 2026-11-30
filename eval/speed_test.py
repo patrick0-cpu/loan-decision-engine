@@ -55,13 +55,13 @@ def main():
     from sqlalchemy import select
     from sqlalchemy.orm import Session
 
-    import decision
-    import kev
-    import llm
-    from db import Application, AuditLog, get_engine
-    from risk_scorer import RiskScorer, latest_model_path
-    from snapshot import case_summary
-    from workflow import run_application
+    from loan_system import decision
+    from loan_system import kev
+    from loan_system import llm
+    from loan_system.db import Application, AuditLog, get_engine
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
+    from loan_system.snapshot import case_summary
+    from loan_system.workflow import run_application
 
     engine = get_engine()
     scorer = RiskScorer(latest_model_path())
@@ -145,7 +145,7 @@ def main():
                                                     indent=1, default=str))
     try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
         sys.path.insert(0, str(ROOT))
-        from tracing import log_result_file
+        from loan_system.tracing import log_result_file
         log_result_file("speed_test", out / "speed_test.json")
     except Exception:  # noqa: BLE001
         pass

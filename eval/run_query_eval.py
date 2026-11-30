@@ -65,11 +65,11 @@ def main():
     os.environ.update(DATABASE_URL=f"sqlite:///{db.as_posix()}", UPLOADS_DIR=str(work / "uploads"),
                       DECISION_MODE="kev")
     sys.path.insert(0, str(ROOT))
-    import llm
-    from assistant import ask
-    from db import get_engine
-    from risk_scorer import RiskScorer, latest_model_path
-    from workflow import run_application
+    from loan_system import llm
+    from loan_system.assistant import ask
+    from loan_system.db import get_engine
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
+    from loan_system.workflow import run_application
 
     engine = get_engine()
     scorer = RiskScorer(latest_model_path())
@@ -115,7 +115,7 @@ def main():
                                                    indent=1, default=str))
     try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
         sys.path.insert(0, str(ROOT))
-        from tracing import log_result_file
+        from loan_system.tracing import log_result_file
         log_result_file("query_eval", out / "query_eval.json")
     except Exception:  # noqa: BLE001
         pass

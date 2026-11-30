@@ -8,7 +8,7 @@ from shared import engine, no_model_warning, page_layout, scorer
 st.set_page_config(page_title="Loan Decision Support", page_icon="🏦", layout="wide")
 page_layout()
 
-from db import Application  # noqa: E402  (shared puts the project root on sys.path)
+from loan_system.db import Application  # noqa: E402  (shared puts the project root on sys.path)
 
 st.title("Loan Decision Support")
 st.markdown("""

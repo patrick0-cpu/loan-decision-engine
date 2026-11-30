@@ -152,9 +152,9 @@ def decide(env: Env, app_id: int, decision: str, officer: str, role: str, codes=
     env.activate()
     from sqlalchemy.orm import Session
 
-    import events
-    import oversight
-    from db import Application, get_engine
+    from loan_system import events
+    from loan_system import oversight
+    from loan_system.db import Application, get_engine
     engine = get_engine()
     with Session(engine) as s:
         app = s.get(Application, app_id)
@@ -177,8 +177,8 @@ def decide(env: Env, app_id: int, decision: str, officer: str, role: str, codes=
 
 def control(env: Env, etype: str, officer="Ops"):
     env.activate()
-    import events
-    from db import get_engine
+    from loan_system import events
+    from loan_system.db import get_engine
     engine = get_engine()
     events.record(engine, events.new_event_id("m3"), etype, "dashboard", {"officer": officer})
     engine.dispose()
@@ -186,8 +186,8 @@ def control(env: Env, etype: str, officer="Ops"):
 
 def receiver_counts(env: Env, app_id=None) -> dict:
     env.activate()
-    import receiver
-    from receiver import client
+    from loan_system import receiver
+    from loan_system.receiver import client
     client.dispose()
     e = receiver.effects()
     rows = [r for r in e["rows"] if app_id is None or r["application_id"] == app_id]
@@ -199,8 +199,8 @@ def receiver_counts(env: Env, app_id=None) -> dict:
 
 def set_faults(env: Env, **kw):
     env.activate()
-    import receiver
-    from receiver import client
+    from loan_system import receiver
+    from loan_system.receiver import client
     client.dispose()
     receiver.set_faults(**kw)
 
@@ -402,8 +402,8 @@ def case_pending_restart(env: Env) -> dict:
     env.activate()
     from sqlalchemy.orm import Session
 
-    import oversight
-    from db import Application, get_engine
+    from loan_system import oversight
+    from loan_system.db import Application, get_engine
     engine = get_engine()
     with Session(engine) as s:
         app = s.get(Application, a)
@@ -556,9 +556,9 @@ def export_timeline(env: Env, app_id: int, name: str, title: str, docs: Path) ->
     env.activate()
     from sqlalchemy.orm import Session
 
-    import timeline
-    import timeline_chart
-    from db import get_engine
+    from loan_system import timeline
+    from loan_system import timeline_chart
+    from loan_system.db import get_engine
     engine = get_engine()
     with Session(engine) as s:
         entries = timeline.build_all(s, app_id)
@@ -650,7 +650,7 @@ def main():
             results.append(r)
             print(f"[{'pass' if r['ok'] else 'FAIL'}] {name}: {r['actual']}", flush=True)
     finally:
-        from receiver import client
+        from loan_system.receiver import client
         client.dispose()
         if args.keep:
             print(f"Case databases kept in {base}")
@@ -660,7 +660,7 @@ def main():
                                                   indent=1, default=str))
     try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
         sys.path.insert(0, str(ROOT))
-        from tracing import log_result_file
+        from loan_system.tracing import log_result_file
         log_result_file("m3_cases", out / "m3_cases.json")
     except Exception:  # noqa: BLE001
         pass

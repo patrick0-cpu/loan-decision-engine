@@ -118,10 +118,10 @@ def main():
     for _ in range(3):
         worker()
     # 3. The chat assistant, three questions.
-    from assistant import ask
-    from db import get_engine
-    from risk_scorer import RiskScorer, latest_model_path
-    import llm
+    from loan_system.assistant import ask
+    from loan_system.db import get_engine
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
+    from loan_system import llm
     engine = get_engine()
     scorer = RiskScorer(latest_model_path())
     chat = []
@@ -210,8 +210,8 @@ def main():
     con.close()
     db_after = db.stat().st_size
     upload_bytes = sum(f.stat().st_size for f in (work / "uploads").rglob("*") if f.is_file())
-    import receiver
-    from receiver import client as receiver_client
+    from loan_system import receiver
+    from loan_system.receiver import client as receiver_client
     effects = Counter(r["kind"] for r in receiver.effects()["rows"])  # through its own interface
     receiver_client.dispose()
 
@@ -264,7 +264,7 @@ def main():
     (out / "cost_model.json").write_text(json.dumps(result, indent=1, default=str))
     try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
         sys.path.insert(0, str(ROOT))
-        from tracing import log_result_file
+        from loan_system.tracing import log_result_file
         log_result_file("cost_model", out / "cost_model.json")
     except Exception:  # noqa: BLE001
         pass

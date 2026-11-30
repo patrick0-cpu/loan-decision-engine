@@ -6,7 +6,7 @@
 Always works on a fresh copy of loans.db (made with SQLite's backup API, the real file is only
 read) and a temporary uploads folder, so the real database never gets test rows. Results go to
 eval/results/<YYYY-MM-DD>/ as Markdown tables and a JSON file. Needs samples/ (run
-`python make_samples.py` first) and a trained model.
+`python scripts/make_samples.py` first) and a trained model.
 """
 import argparse
 import json
@@ -48,7 +48,7 @@ def prepare_copy(workdir: Path) -> None:
 def load_key() -> list[dict]:
     path = SAMPLES / "answer_key.json"
     if not path.exists():
-        sys.exit("samples/answer_key.json is missing. Run `python make_samples.py` first.")
+        sys.exit("samples/answer_key.json is missing. Run `python scripts/make_samples.py` first.")
     return json.loads(path.read_text())
 
 
@@ -67,7 +67,7 @@ def files_for(k: dict, drop: str | None = None, fake_pdf: str | None = None) -> 
 def evidence(engine, app_id: int) -> dict:
     from sqlalchemy.orm import Session
 
-    from db import Application
+    from loan_system.db import Application
     with Session(engine) as s:
         app = s.get(Application, app_id)
         rec = app.current_recommendation
@@ -94,8 +94,8 @@ def evidence(engine, app_id: int) -> dict:
 def field_accuracy(engine, app_id: int, k: dict) -> tuple[int, int]:
     from sqlalchemy.orm import Session
 
-    from db import Application
-    from document_reader import FIELDS
+    from loan_system.db import Application
+    from loan_system.document_reader import FIELDS
     right = total = 0
     with Session(engine) as s:
         for doc in s.get(Application, app_id).documents:
@@ -120,7 +120,7 @@ def officer_approve(engine, app_id: int, name: str) -> None:
     """The scripted officer decision for case 1 (what page 4 writes)."""
     from sqlalchemy.orm import Session
 
-    from db import Application, OfficerReview, log
+    from loan_system.db import Application, OfficerReview, log
     with Session(engine) as s:
         app = s.get(Application, app_id)
         rec = app.current_recommendation
@@ -140,7 +140,7 @@ class Interrupt(Exception):
 def pick_clean_sample(key: list[dict], scorer) -> dict:
     """The clean sample (no planted mismatch, no rule flags) with the lowest default probability:
     the representative case where approve or refer is expected."""
-    from calculations import check_rules, run_calculations
+    from loan_system.calculations import check_rules, run_calculations
     best = None
     for k in key:
         if k["planted_mismatch"]:
@@ -157,10 +157,10 @@ def pick_clean_sample(key: list[dict], scorer) -> dict:
 
 
 def run_cases(model: str | None) -> list[dict]:
-    import llm
-    from db import get_engine
-    from risk_scorer import RiskScorer, latest_model_path
-    from workflow import continue_application, run_application, start_application
+    from loan_system import llm
+    from loan_system.db import get_engine
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
+    from loan_system.workflow import continue_application, run_application, start_application
 
     engine, scorer = get_engine(), RiskScorer(latest_model_path())
     ENGINES.append(engine)
@@ -324,7 +324,7 @@ def run_cases(model: str | None) -> list[dict]:
         from sqlalchemy import select
         from sqlalchemy.orm import Session
 
-        from db import Application
+        from loan_system.db import Application
         with Session(engine) as s:
             app_id = s.scalars(select(Application.id).order_by(Application.id.desc())).first()
             before = s.get(Application, app_id).current_step
@@ -349,11 +349,11 @@ def run_cases(model: str | None) -> list[dict]:
 
 
 def run_compare(models: list[str], sample_ids: list[str]) -> dict:
-    import llm
-    from db import get_engine
-    from risk_scorer import RiskScorer, latest_model_path
+    from loan_system import llm
+    from loan_system.db import get_engine
+    from loan_system.risk_scorer import RiskScorer, latest_model_path
     from sqlalchemy.orm import Session
-    from workflow import run_application
+    from loan_system.workflow import run_application
 
     if not llm.available():
         return {"error": "the LLM server is unavailable", "models": models}
@@ -374,7 +374,7 @@ def run_compare(models: list[str], sample_ids: list[str]) -> dict:
             right, total = field_accuracy(engine, r.application_id, k)
             m["right"] += right
             m["fields"] += total
-            from db import Application
+            from loan_system.db import Application
             with Session(engine) as s:
                 app = s.get(Application, r.application_id)
                 codes = [f.code for f in app.current_flags]
@@ -507,8 +507,8 @@ def main():
     workdir = Path(tempfile.mkdtemp(prefix="loan_eval_"))
     try:
         prepare_copy(workdir)
-        import llm
-        from risk_scorer import latest_model_path
+        from loan_system import llm
+        from loan_system.risk_scorer import latest_model_path
         date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         out = Path(args.out) / date
         out.mkdir(parents=True, exist_ok=True)
@@ -533,7 +533,7 @@ def main():
             print(f"\nWrote {out / 'cases.md'} and cases.json")
             try:  # the result as an MLflow run when MLFLOW_ENABLED=true (never breaks the script)
                 sys.path.insert(0, str(ROOT))
-                from tracing import log_result_file
+                from loan_system.tracing import log_result_file
                 log_result_file("run_cases", out / "cases.json")
             except Exception:  # noqa: BLE001
                 pass
