@@ -1209,29 +1209,25 @@ prices with sources, latency and reliability, operational records):
   the dashboard and the worker stay separate processes with one worker on SQLite. A database
   server is **planned** only if several workers run at once. The notice service and core
   banking are simulated by `receiver/`; no real systems or fees are in scope.
-- **Measured per application** (10 samples end to end): 2 Kev requests (4,504 + 617 input
-  tokens, 5.3 s), 0 vision calls, 38,912 bytes of database and 4,019 bytes of documents, 1 loan
-  booked and 1 notice sent; a chat question takes 2.3 LLM calls (4,475 input, 420 output tokens).
+- **Measured per application** (10 samples end to end, 2026-11-30): 2 Kev requests (4,504 + 617
+  input tokens, 8.7 s of a median 10.3 s of worker time), 0 vision calls, 38,912 bytes of database
+  and 4,019 bytes of documents, 1 loan booked and 1 notice sent; a chat question takes 2.7 LLM
+  calls (5,149 input, 418 output tokens).
 - **Model cost.** The school server and Kev cost the team nothing per call today. At OpenRouter's
-  published prices for the same models (looked up 2026-11-04), the official model operations
-  cost **$0.000215 per application, $0.81 a month at 3,750 applications** ($0.40 at half,
-  $1.61 at double). The chosen sampled shadow mode (1 in 10) makes it $0.000272 to $0.000406 per
-  application, **$1.02 to $1.52 a month** at 3,750. Chat: no monthly estimate; questions ×
-  $0.000606 to $0.001831.
+  published prices for the same models (looked up 2026-11-04), the model operations cost
+  **$0.000215 per application, $0.81 a month at 3,750 applications** ($0.40 at half, $1.61 at
+  double). Chat: no monthly estimate; questions × $0.000648 to $0.001987.
 - **Officer cost.** 10 minutes per case (low 5, high 20), estimated from the review steps on
   page 4, at the BLS wage ($36.87 an hour): **$6.15 per case, $23,043.75 a month at 3,750**
   ($3.07 and $11,521.88 at 5 minutes; $12.29 and $46,087.50 at 20). At half and double the volume
   the monthly figures halve and double (table in `docs/production.md`).
-- **Strongest saving: sampled shadow mode** as the chosen setting. Per application: off $0.000215;
-  sampled 1 in 10 $0.000272 to $0.000406; every case $0.000785 to $0.002121. The shadow call
-  runs after the case is in review, so it adds no processing time. Sampling keeps a second opinion and an agreement rate on 10% of cases; the
-  trade-off is that most of the cases where the modes would disagree (6 of 20 in Part K) are not
-  seen by the shadow. Officer time is by far the largest cost (more than 15,000 times the model
-  cost per case at the estimate), but the officer decides every case by design.
-- **Targets:** processing under 2 minutes is **met** (median 20.7 s, slowest 56.3 s in the cost
-  run, where half the cases still ran the shadow call before the hand-over; with the shadow after
-  review, shadowed cases reached `in_review` in about 6 s); the full case within 48 hours is **met in the test**
-  (median 81 s with a scripted officer); with real officers it depends on their review time.
+- **Strongest saving:** the model operations are already minimal (Kev only; text and OCR read the
+  documents, so no LLM call is in the processing path). Officer time is by far the largest cost
+  (more than 28,000 times the model cost per case at the estimate), so the saving is in review
+  time, which the page-4 evidence shortens; the officer still decides every case.
+- **Targets:** processing under 2 minutes is **met** (median 7.3 s, slowest 12.7 s); the full case
+  within 48 hours is **met in the test** (median 74 s with a scripted officer); with real officers
+  it depends on their review time.
 
 ## What changed since Milestone 2
 

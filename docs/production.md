@@ -37,7 +37,7 @@ flowchart LR
   WORK --> UP & MOD
   IN --> WORK
   WORK -->|"typed questions"| KEV
-  WORK -->|"vision fallback, shadow mode"| LLM
+  WORK -->|"vision fallback"| LLM
   DASH -->|"chat assistant"| LLM
   WORK -->|"send_notice, book_loan, lookup"| RCV --> RDB
   WORK -.->|"traces"| PHX
@@ -61,37 +61,37 @@ official record of what happened is `audit_log`; the receiver's effects are in `
 
 ## Measured quantities
 
-From `python eval/cost_model.py --samples 10 --shadow 5`
-([`cost_model.md`](../eval/results/2026-11-04/cost_model.md)). Ten sample applications (S01 to
+From `python eval/cost_model.py --samples 10`, run on 2026-11-30 without shadow mode (removed)
+([`cost_model.md`](../eval/results/2026-11-30/cost_model.md)). Ten sample applications (S01 to
 S10) went through the inbox and the worker in the official setup (Kev, hybrid extraction). Each
 was opened and approved on page 4 by a scripted officer in Streamlit's AppTest, escalated cases
-by a scripted senior officer, and the worker carried out the actions. All 10 completed. The
-first 5 also ran Qwen Mode A as the shadow mode, to measure it. Three chat questions measured the
-assistant.
+by a scripted senior officer, and the worker carried out the actions. All 10 completed. Three chat
+questions measured the assistant.
 
-**Model operations per completed application** (official path):
+**Model operations per completed application:**
 
 | Operation | Calls | Input tokens | Output tokens | Images | Retries | Seconds |
 |---|---|---|---|---|---|---|
-| Kev decision (Mode B, Q1 to Q3) | 1.0 | 4,504 | 0 | 0 | 0 | 2.94 |
-| Kev queue priority (2 questions) | 1.0 | 617 | 0 | 0 | 0 | 2.40 |
+| Kev decision (Q1 to Q3) | 1.0 | 4,504 | 0 | 0 | 0 | 6.37 |
+| Kev queue priority (2 questions) | 1.0 | 617 | 0 | 0 | 0 | 2.91 |
 | Qwen vision fallback | 0 | 0 | 0 | 0 | 0 | 0 |
-| *Qwen Mode A, shadow only (per shadowed application)* | 1.0 | 6,400 | 206 | 0 | 0 | 42.35 |
-| *Chat assistant, per question* | 2.3 | 4,475 | 420 | 0 | | 3.3 to 6.2 |
+| *Chat assistant, per question* | 2.7 | 5,149 | 418 | 0 | | 3.2 to 13.0 |
 
 No vision call was needed for these 10 applications: the text layer read every field. In Part K,
 vision was 250/250 on all 50 documents at a median 3.4 s per document; the chain needed it for 0
-of the 50.
+of the 50. Kev's decision request took a median 6.37 s here, against 2.94 s in the Phase 3 cost
+run: Kev now shares the GPU with d1 (the document check model), and the GPU had under 1 GB free.
 
 **Other quantities per application:**
-- **Kev requests:** 2 (decision and priority), 5.3 s together.
+- **Kev requests:** 2 (decision and priority), 8.7 s together (median), out of a median 10.3 s
+  of worker time per application: Kev takes about 85% of an application's processing time.
 - **Storage:** 38,912 bytes of database growth and 4,019 bytes of uploaded documents. Rows
-  per application: audit_log 47.5, extracted_fields 12, kev_judgments 11.1, events 4.4,
-  calculations 3, documents 2, approvals 2, outbox 2, flags 1.5, recommendations 1.5,
-  officer_reviews 1.4, applications, risk_scores and snapshots 1 each.
+  per application: audit_log 47.8, extracted_fields 12, kev_judgments 11.1, events 4.6,
+  calculations 3, documents 2, approvals 2, outbox 2, officer_reviews 1.6, flags 1.5,
+  applications, recommendations, risk_scores and snapshots 1 each.
 - **External actions:** 1 loan booked and 1 notice sent per approved application (receiver
-  counts; 20 confirmations for 10 applications).
-- **Officer review time:** median 3.98 s from "opened case" to decision, measured with the
+  counts).
+- **Officer review time:** median 3.87 s from "opened case" to decision, measured with the
   scripted officer, so a **test measurement, not a production figure**. For the cost, the team
   uses **10 minutes per case (low 5, high 20), estimated from the review steps on page 4**
   (read the proposed action and the evidence, check each flag against its rule, check the
@@ -115,7 +115,9 @@ OpenRouter's public endpoint listings
 
 `qwen3.5:latest` isn't priced: no code path calls it. It is only `LLM_MODEL`'s value, used
 when `LLM_MODEL_ACTIVE` isn't set, and an example model in `eval/run_cases.py --compare` (the
-Milestone 2 model comparison). Every LLM call measured here used `qwen3.5:35b`.
+Milestone 2 model comparison). Every LLM call measured here used `qwen3.5:35b`. d1 2B (the
+document check) runs locally; no OpenRouter listing for it was looked up, and its requests are
+counted in the audit log like Kev's.
 
 These are prices for the same models from hosted providers, **not the school's cost**. The school
 server runs a quantized version, and token counts, especially for images, may differ between
@@ -123,36 +125,34 @@ services, so the result is an estimate.
 
 | Per completed application | Lowest | Highest |
 |---|---|---|
-| Official model operations (Kev decision + priority) | $0.000215 | $0.000215 |
-| Shadow Mode A, per shadowed application | +$0.000570 | +$0.001906 |
-| Official + sampled shadow mode (`SHADOW_MODE=sample`, 1 in 10, the chosen setting) | $0.000272 | $0.000406 |
-| One chat question | $0.000606 | $0.001831 |
+| Model operations (Kev decision + priority) | $0.000215 | $0.000215 |
+| One chat question | $0.000648 | $0.001987 |
 
-**Monthly,** official path, volume × cost per application (team's volume input: the 45,000
-historical loans treated as one year):
+**Monthly,** volume × cost per application (team's volume input: the 45,000 historical loans
+treated as one year):
 
-| Volume | Applications per month | Shadow off | Shadow sampled, 1 in 10 (chosen) | Shadow on every case |
-|---|---|---|---|---|
-| Team assumption | 3,750 | $0.81 | $1.02 to $1.52 | $2.94 to $7.95 |
-| Half | 1,875 | $0.40 | $0.51 to $0.76 | $1.47 to $3.98 |
-| Double | 7,500 | $1.61 | $2.04 to $3.04 | $5.89 to $15.91 |
+| Volume | Applications per month | Model operations |
+|---|---|---|
+| Team assumption | 3,750 | $0.81 |
+| Half | 1,875 | $0.40 |
+| Double | 7,500 | $1.61 |
 
-Both Kev providers list the same price, so the official cost is one number rather than a range.
+Both Kev providers list the same price, so the cost is one number rather than a range.
 **Chat:** no monthly estimate (the number of questions isn't known). The cost per question is
-$0.000606 to $0.001831, so a month costs questions × $0.000606 to $0.001831; the Operations page
+$0.000648 to $0.001987, so a month costs questions × $0.000648 to $0.001987; the Operations page
 shows the chat cost so far this month from the logged token counts.
 
 ## Other costs
 
 | Category | Component | Measured quantity | Price |
 |---|---|---|---|
-| Compute | Worker process | Median 20.7 s per application end to end in the cost run (5.3 s of it Kev; 5 of the 10 cases also ran the shadow Qwen call, median 42.4 s, which now runs after the case is in review) | Not priced (team input: report as a quantity) |
-| Compute | Dashboard process | One Streamlit process | Not priced |
-| Compute | Kev 4B (llama.cpp) | 2 requests, 5.3 s per application | Not priced (runs on the team's computer) |
-| Compute | School LLM server | 0 vision calls per application here; 2.3 calls per chat question | Not priced (school server) |
+| Compute | Application workers | Median 10.3 s of worker time per application (8.7 s of it waiting for Kev) | Not priced (team input: report as a quantity) |
+| Compute | Supervisor, permanent worker, dashboard | One process each | Not priced |
+| Compute | Kev 4B and d1 2B (llama.cpp) | Kev: 2 requests, 8.7 s per application | Not priced (run on the team's computer) |
+| Compute | School LLM server | 0 vision calls per application here; 2.7 calls per chat question | Not priced (school server) |
 | Storage | `loans.db`, `uploads/` | 38,912 + 4,019 bytes per application | Not priced (measured size only) |
 | External actions | Notice service, core banking | 1 booking + 1 notice per approved application | Not priced: both are simulated by `receiver/`; no real systems or fees are in scope |
-| Officer review time | Loan officer | 10 minutes per case (low 5, high 20), estimated from the review steps on page 4; the scripted test officer took a median 3.98 s | BLS median wage for loan officers, **$36.87 per hour** (May 2025; https://www.bls.gov/ooh/business-and-financial/loan-officers.htm, looked up 2026-11-04); see the table below |
+| Officer review time | Loan officer | 10 minutes per case (low 5, high 20), estimated from the review steps on page 4; the scripted test officer took a median 3.87 s | BLS median wage for loan officers, **$36.87 per hour** (May 2025; https://www.bls.gov/ooh/business-and-financial/loan-officers.htm, looked up 2026-11-04); see the table below |
 
 **Officer cost,** review minutes × wage / 60, at $36.87 an hour:
 
@@ -167,38 +167,18 @@ officers.
 
 ## Strongest cost-saving opportunity
 
-**The chosen setting: sampled shadow mode** (`SHADOW_MODE=sample`, `SHADOW_SAMPLE_EVERY=10`).
-Kev is the only official mode; on every 10th application (by id) Qwen Mode A also runs on the
-same snapshot as an unofficial second opinion, after the case is in the review queue, and a
-disagreement escalates the case to the senior officer if no officer has decided it yet. The
-measured cost of the three settings:
-
-| Shadow mode | Model cost per application | Monthly at 3,750 | Added processing time | Second opinion |
-|---|---|---|---|---|
-| Off (`false`) | $0.000215 | $0.81 | none | none |
-| **Sampled, 1 in 10 (`sample`, chosen)** | **$0.000272 to $0.000406** | **$1.02 to $1.52** | **none (42.4 s median of worker time on 1 case in 10, after the case is in review)** | **on 10% of cases, and an agreement rate over time** |
-| Every case (`true`) | $0.000785 to $0.002121 | $2.94 to $7.95 | none (42.4 s median of worker time on every case, after review) | on every case |
-
-Shadow on every case costs 3 to 9 times the official model operations; sampled, it adds 27% to
-89%. Neither delays a case: the shadow call runs after the case is in the review queue, so the
-officer can start at once. Its time (a median 42.4 s per call in the cost run) is worker time
-while the case waits for the officer. The one effect on the queue: a disagreement found after
-the officer has opened the case moves it to the senior officer, unless the officer has already
-decided.
-
-The trade-off, from Part K: Kev and Qwen disagreed on 6 of 20 snapshots. With every case shadowed,
-every disagreement reaches the senior officer; sampled, about 1 in 10 of them does, and the other
-cases rely on Kev alone, with the officer deciding every case. The sample still measures how often
-the modes agree (shown on the Operations page), so a drift in Kev's recommendations shows up over
-time.
-
-Text-and-OCR-first extraction is already in place. It avoided every vision call here (0 of 50
-documents in Part K needed one, against 2 image calls per application in Milestone 2).
+The model operations are already at their smallest measured form: one Kev request for the
+decision and one for queue priority, no LLM call in the processing path (text and OCR read every
+field; vision was needed for 0 of 50 documents in Part K, against 2 image calls per application
+in Milestone 2), $0.000215 per application. Removing the shadow mode took away the Qwen call it
+added on sampled cases ($0.000570 to $0.001906 per shadowed case and a median 42.4 s of worker
+time in the Phase 3 cost run).
 
 At any of these prices, model operations are small next to officer time: at the 10-minute
-estimate, a review costs $6.15, more than 15,000 times the sampled model cost per application
-($0.000406 at the highest price). Fewer cases needing a long review would save far more than any
-change to the model calls, but the officer decides every case by design (rule 3).
+estimate, a review costs $6.15, more than 28,000 times the model cost per application. The
+strongest saving is therefore in review time, not model calls: the page-4 evidence (flags with
+their rules, conflicts, the document check) is what shortens a review. The trade-off: the
+officer decides every case by design (rule 3), so review time can shrink but not disappear.
 
 ## Latency and reliability
 
@@ -206,8 +186,8 @@ change to the model calls, but the officer decides every case by design (rule 3)
 
 | Target (team input) | Measured | Met? |
 |---|---|---|
-| Processing (submitted → recommendation ready) under 2 minutes | Median 20.7 s, slowest 56.3 s in the cost run (10 applications; 5 then ran the shadow Qwen call before the hand-over, an ordering since changed). The shadow call now runs after the case is in review: in the ordering test, three shadowed cases each reached `in_review` in about 6 s. Kev decision alone 2.9 s median (speed test, 20 snapshots, slowest 3.3 s) | **Met** |
-| Full case (submitted → decision carried out) within 48 hours | Median 80.6 s, slowest 304.7 s with a scripted officer | **Met in the test**; with real officers it depends on their review time and the escalation path (the review deadline escalates a case after 48 h) |
+| Processing (submitted → recommendation ready) under 2 minutes | Median 7.3 s, slowest 12.7 s in the cost run (10 applications, one worker); Kev decision 6.37 s median | **Met** |
+| Full case (submitted → decision carried out) within 48 hours | Median 73.6 s, slowest 138.7 s with a scripted officer | **Met in the test**; with real officers it depends on their review time and the escalation path (the review deadline escalates a case after 48 h) |
 
 **Every timeout and retry limit in the code:**
 
@@ -228,7 +208,7 @@ change to the model calls, but the officer decides every case by design (rule 3)
 **Implemented behavior when a dependency is unavailable:**
 - **School LLM server down:** the workflow still runs. Only the vision fallback is skipped (an
   unreadable field stays `needs_review` for the officer), the chat assistant is unavailable, and
-  the shadow mode records an LLM error. Tested in G1 and the Milestone 2 cases.
+  nothing else changes. Tested in G1 and the Milestone 2 cases.
 - **Kev down:** no recommendation and no Qwen backup. The case is saved with its calculations,
   rules and score, recommended `refer`, and marked `KEV_UNAVAILABLE`; the queue orders by rules.
   Tested in the "Kev stopped" case: the officer's approval still executed once.
@@ -252,7 +232,7 @@ What is recorded to reconstruct a run and detect problems, all in `loans.db`:
 | Reviewer decisions and roles | `officer_reviews`, `audit_log` (`human:<name>`), "opened case" rows |
 | Approvals (action, target, content hash, who, role, expiry, used or expired) | `approvals` |
 | Outbox actions and confirmations (idempotency key, attempts, lookups, status) | `outbox`, `audit_log` step `outbox`, `receiver_confirmation` events |
-| Outcome | `applications.status`, `recommendations` (official and shadow) |
+| Outcome | `applications.status`, `recommendations` |
 | Model and snapshot versions | `risk_scores.model_version`, `snapshots.hash`, `recommendations.snapshot_hash`, `kev_judgments.snapshot_hash` |
 | Token counts and durations | `audit_log` details of every LLM and Kev call (`input_tokens`, `output_tokens`, `images`, `duration_seconds`, `attempt`) |
 | Step timing | `audit_log` `step finished` rows (start, end, duration) |

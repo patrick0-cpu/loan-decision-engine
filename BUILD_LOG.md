@@ -96,3 +96,17 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
   rows keep their values).
 - Problems: none.
 
+### B (continued). Cost and latency without shadow mode — ✅ Done
+- Test: `python eval/cost_model.py --samples 10` on a database copy, no shadow mode: 10 of 10
+  completed; processing median 7.3 s (slowest 12.7 s; was 20.7 s with half the cases shadowed);
+  model cost $0.000215 per application (unchanged: Kev only); Kev decision median 6.37 s (2.94 s in
+  Phase 3; Kev now shares the GPU with d1, under 1 GB of GPU memory free); Kev takes a median 8.7 s
+  of a median 10.3 s of worker time per application.
+- Changes: `eval/results/2026-11-30/cost_model.md` and `.json` (now with `per_application_rows`),
+  `docs/production.md` (measured quantities, cost, other costs, strongest saving, latency),
+  `app/pages/3_Score_an_applicant.py` and `4_Officer_review_queue.py` captions (`python run.py`).
+- README sections changed: "Production design and cost".
+- Decisions: the strongest cost-saving opportunity is now review time; the model path has no LLM
+  call left to remove.
+- Problems: none.
+
