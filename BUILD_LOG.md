@@ -381,3 +381,33 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
 - Problems: the first UI check waited for the page to go idle, which the MLflow UI never does (it
   polls); it now waits for the page to load.
 
+## Part H. Model benchmarks (documentation)
+
+### H1. Published score against cost — ⚠️ Done with issues
+- Test: `docs/benchmarks.png` checked (three markers of different shape and color, legend at the
+  top, the title naming the benchmark, axes "Score" and "Cost (USD per million tokens)", plain
+  background); every number in `docs/benchmarks.md` cited with its URL and the date looked up.
+- Changes: new `docs/benchmarks.md`, `docs/benchmarks.png`,
+  `eval/prices/openrouter_chat_models_2026-11-30.json` (the price lookup).
+- README sections changed: new "Model benchmarks".
+- Decisions: prices are each model's lowest listed provider input and output price from
+  OpenRouter's `/endpoints` listing, the x axis their average. Model identities come from the
+  school server's `/api/show` (`qwen3.5:latest` is 9.7B, so Qwen3.5 9B; `gemma3:latest` is 4.3B,
+  so Gemma 3 4B; `devstral:latest` 23.6B is Devstral Small), not from tag names. The score is the
+  Artificial Analysis Intelligence Index from its article "Sub-32B Open Weights" (2026-04-13): the
+  only public source found that states a score for more than one of these models on one index.
+- Problems: one benchmark covering most of these models wasn't found. The Artificial Analysis
+  leaderboard page showed no usable score for most of them (and a value for gpt-oss-120b that
+  contradicts the article); the Arena text leaderboard lists 8 of them only by rank (scores are
+  shown only for its top 15, and model pages have unguessable addresses); the article scores 3 of
+  the 16 chat models, two of them as "~24". The graph therefore has 3 points; the other 13 are
+  listed under it with their prices where a listing exists. Listed under "Waiting for the user".
+
+### H2. Latency table — ✅ Done
+- Test: the table reproduces Appendix A (both tests; `qwq:32b` "not measured"; the four embedding
+  models marked "embedding model") plus the A3 measurements of `qwen3.5:35b`.
+- Changes: `docs/benchmarks.md`.
+- README sections changed: "Model benchmarks".
+- Decisions: none.
+- Problems: none.
+

@@ -1,0 +1,87 @@
+{
+ "looked_up": "2026-11-30",
+ "source": "https://openrouter.ai/api/v1/models/<id>/endpoints",
+ "models": {
+  "gemma3:27b": {
+   "openrouter_id": "google/gemma-3-27b-it",
+   "name": "Google: Gemma 3 27B",
+   "providers": 6,
+   "lowest_input": 0.064,
+   "lowest_output": 0.128,
+   "x_average": 0.096,
+   "url": "https://openrouter.ai/api/v1/models/google/gemma-3-27b-it/endpoints"
+  },
+  "nemotron-3-nano:latest": {
+   "openrouter_id": "nvidia/nemotron-3-nano-30b-a3b",
+   "name": "NVIDIA: Nemotron 3 Nano 30B A3B",
+   "providers": 1,
+   "lowest_input": 0.06,
+   "lowest_output": 0.24,
+   "x_average": 0.15,
+   "url": "https://openrouter.ai/api/v1/models/nvidia/nemotron-3-nano-30b-a3b/endpoints"
+  },
+  "qwen3.5:35b": {
+   "openrouter_id": "qwen/qwen3.5-35b-a3b",
+   "name": "Qwen: Qwen3.5-35B-A3B",
+   "providers": 7,
+   "lowest_input": 0.065,
+   "lowest_output": 0.75,
+   "x_average": 0.4075,
+   "url": "https://openrouter.ai/api/v1/models/qwen/qwen3.5-35b-a3b/endpoints"
+  },
+  "qwen3.5:latest": {
+   "openrouter_id": "qwen/qwen3.5-9b",
+   "name": "Qwen: Qwen3.5-9B",
+   "providers": 10,
+   "lowest_input": 0.0425,
+   "lowest_output": 0.0625,
+   "x_average": 0.0525,
+   "url": "https://openrouter.ai/api/v1/models/qwen/qwen3.5-9b/endpoints"
+  },
+  "gpt-oss:120b": {
+   "openrouter_id": "openai/gpt-oss-120b",
+   "name": "OpenAI: gpt-oss-120b",
+   "providers": 22,
+   "lowest_input": 0.03,
+   "lowest_output": 0.15,
+   "x_average": 0.09,
+   "url": "https://openrouter.ai/api/v1/models/openai/gpt-oss-120b/endpoints"
+  },
+  "gpt-oss:20b": {
+   "openrouter_id": "openai/gpt-oss-20b",
+   "name": "OpenAI: gpt-oss-20b",
+   "providers": 11,
+   "lowest_input": 0.017,
+   "lowest_output": 0.085,
+   "x_average": 0.051,
+   "url": "https://openrouter.ai/api/v1/models/openai/gpt-oss-20b/endpoints"
+  },
+  "gpt-oss-safeguard:latest": {
+   "openrouter_id": "openai/gpt-oss-safeguard-20b",
+   "name": "OpenAI: gpt-oss-safeguard-20b",
+   "providers": 2,
+   "lowest_input": 0.07,
+   "lowest_output": 0.2,
+   "x_average": 0.135,
+   "url": "https://openrouter.ai/api/v1/models/openai/gpt-oss-safeguard-20b/endpoints"
+  },
+  "gemma3:latest": {
+   "openrouter_id": "google/gemma-3-4b-it",
+   "name": "Google: Gemma 3 4B",
+   "providers": 4,
+   "lowest_input": 0.04,
+   "lowest_output": 0.05,
+   "x_average": 0.045,
+   "url": "https://openrouter.ai/api/v1/models/google/gemma-3-4b-it/endpoints"
+  },
+  "llama3.1:latest": {
+   "openrouter_id": "meta-llama/llama-3.1-8b-instruct",
+   "name": "Meta: Llama 3.1 8B Instruct",
+   "providers": 4,
+   "lowest_input": 0.02,
+   "lowest_output": 0.04,
+   "x_average": 0.03,
+   "url": "https://openrouter.ai/api/v1/models/meta-llama/llama-3.1-8b-instruct/endpoints"
+  }
+ }
+}

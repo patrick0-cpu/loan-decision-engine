@@ -1357,6 +1357,20 @@ from that script.
   there are only two layouts per document type; and every planted income gap is 20% or more,
   far above the 15% limit, so no sample tests a borderline case.
 
+## Model benchmarks
+
+[`docs/benchmarks.md`](docs/benchmarks.md) documents the chat models on the school server; it
+changes no model choice. A graph plots a published score (the Artificial Analysis Intelligence
+Index, from its 2026-04-13 article on open models under 32B) against the lowest OpenRouter provider
+price for the same model (looked up 2026-11-30), each model with its own marker. Three of the 16
+chat models have a score in that source (`qwen3.5:35b` 37, `gpt-oss:20b` and
+`nemotron-3-nano` about 24); the others are listed under the graph with their price where
+OpenRouter lists the same model. A latency table gives the cold and warm time to first token and
+the load time of every model from the user's two test runs, and this project's before and after
+measurements of `qwen3.5:35b` with `keep_alive` and the startup warm-up.
+
+![Published score against cost](docs/benchmarks.png)
+
 ## Step contracts
 
 | Step | Input | Operation or responsibility | Output | Validation and failure behavior |
