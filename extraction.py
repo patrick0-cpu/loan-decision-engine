@@ -317,6 +317,18 @@ def transactions(lines: list[Line]) -> list[dict]:
 
 # ------------------------------------------------------------------ the chain
 
+_TEXT: dict[int, str] = {}  # document id -> the text the parser read (this process only)
+
+
+def document_text(doc: Document) -> str:
+    """The document's text as the parser read it (text layer or OCR), for the document check's
+    name match. Kept from extraction in this process; read again otherwise."""
+    if doc.id not in _TEXT:
+        _, lines, _ = _read_lines(doc)
+        _TEXT[doc.id] = "\n".join(ln.text for ln in lines)
+    return _TEXT[doc.id]
+
+
 def _read_lines(doc: Document) -> tuple[str, list[Line], int]:
     """(method, lines, page_count): the text layer if there is one, OCR otherwise."""
     data = read_bytes(doc)
@@ -338,6 +350,7 @@ def extract_document(session: Session, doc: Document, model: Optional[str] = Non
     mode = mode or settings.get("EXTRACTION_MODE")
     t0 = time.monotonic()
     method, lines, pages = _read_lines(doc)
+    _TEXT[doc.id] = "\n".join(ln.text for ln in lines)
     reply = parse(doc.doc_type, lines)
     ex = validate(doc.doc_type, json.dumps(reply), pages)
     ex.document_id = doc.id

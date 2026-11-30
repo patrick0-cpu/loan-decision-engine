@@ -1,0 +1,19 @@
+{
+  "event_id": "doccheck-T5",
+  "form": {
+    "full_name": "Emerson Blake (test T5)",
+    "person_income": 66000,
+    "person_education": "Bachelor",
+    "person_home_ownership": "OWN",
+    "loan_amnt": 10000,
+    "loan_intent": "DEBTCONSOLIDATION",
+    "loan_int_rate": 10.9,
+    "credit_score": 731,
+    "previous_loan_defaults_on_file": "No",
+    "term_months": 36
+  },
+  "documents": {
+    "pay_stub": "T5_pay_stub.pdf",
+    "bank_statement": "T5_utility_bill_in_bank_statement_slot.pdf"
+  }
+}

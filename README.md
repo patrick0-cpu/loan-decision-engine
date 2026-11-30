@@ -101,8 +101,11 @@ flowchart TD
   S3 -->|"a required field missing or failing,<br/>EXTRACTION_MODE=hybrid and LLM answers"| V["Vision fallback for those fields<br/>LLM · JSON schema · thinking off · 1 retry"]:::llm
   V --> S3
   S3 -->|"still failing, or no_llm, or LLM down"| NR["field needs_review<br/>(the officer confirms or corrects)"]:::code
-  NR --> S4
-  S3 --> S4["4 · Financial Calculator<br/>CODE · run_calculations"]:::code
+  NR --> DC
+  S3 --> DC["3b · Document check<br/>d1 2B (local) · per page: type, name, quality<br/>CODE confirms each answer"]:::kev
+  DC -->|"d1 doesn't answer"| DCS["check skipped, logged"]:::code
+  DCS --> S4
+  DC --> S4["4 · Financial Calculator<br/>CODE · run_calculations"]:::code
   S4 --> S5["5 · Rule checks + consistency checks<br/>CODE · check_rules, consistency.check"]:::code
   S5 --> S6["6 · Risk Scorer<br/>ML · EBM probability + contributions"]:::ml
   S6 --> SN["Input snapshot + case summary<br/>CODE · hashed; both modes read only this"]:::code
@@ -163,6 +166,8 @@ evaluation variant A-tools (Part K).
 | Vision retry | The vision reply has a fixable problem: invalid JSON, missing field, wrong type, pay period not in the list, non-ISO date, page out of range | `document_reader.fixable_problems` | 1 retry quoting the problems |
 | Field needs review | A field still fails step 3 after the fallback, or `EXTRACTION_MODE=no_llm`, or the LLM is down | `document_reader.validate` | `needs_review` on the field ("left for the officer"); `EXTRACTION_NEEDS_REVIEW` at the gatekeeper |
 | Consistency flag | Payroll deposits per month outside 55 to 125% of stated monthly income; payroll deposit count outside the range the pay frequency allows over the statement period; an employer named in the deposits differs from the pay stub's | `consistency.check` | `warning` flag, `source = consistency` |
+| Document check | d1 answers at or above `DOC_CHECK_THRESHOLD` (0.7) and code confirms: wrong type and none of the slot's identifying fields found by the parser; another person's name and the form's name not in the text; cut off, blurry or a page missing and a field needing review | `doc_check.check` | `DOCUMENT_TYPE_MISMATCH` or `DOCUMENT_NAME_MISMATCH` (critical), `DOCUMENT_UNREADABLE` (warning); d1 and code disagreeing: `DOCUMENT_CHECK_DISAGREES` (warning). Never a rejection |
+| d1 unavailable | `D1_BASE_URL` doesn't answer | `doc_check.check` | The check is skipped and logged; nothing else changes |
 | Rule flags | The conditions in "Rules and thresholds" | `calculations.check_rules` | Warning or critical flags |
 | Kev unavailable | `KEV_BASE_URL` doesn't answer, times out (`KEV_TIMEOUT_SECONDS`, 1 retry), returns an error, or misses an answer | `kev.ask`, `decision.run_kev` | No recommendation and no Qwen backup: `refer`, `KEV_UNAVAILABLE`; calculations, rules and score saved |
 | Kev uncertain | The top two Q1 probabilities are within 0.2 | `decision.run_kev` | `KEV_UNCERTAIN:<gap>` at the gatekeeper |
@@ -181,6 +186,7 @@ evaluation variant A-tools (Part K).
 | 1 Completeness check | Code | Required form fields, plus a pay stub and a bank statement that pass the type and size checks (PDF/PNG/JPG, ≤ 10 MB). Missing items stop the application as `stopped_incomplete`. |
 | 2 Document Reader | Code, LLM only as a fallback | **Text layer** (pdfplumber, horizontal dark characters only, so the diagonal watermark is skipped) or, for scans and photos, **OCR** (RapidOCR with its bundled models, nothing downloaded; a slight tilt is straightened by the boxes' median angle). A parser finds each field by its labels (several wordings per field, for example "Gross pay", "Gross earnings") and by position (the value right of or under its label; the issuer's name as the largest heading), never by fixed coordinates. Fields still missing or failing step 3 go to the **fallback**: with `EXTRACTION_MODE=hybrid`, the vision model (page images, JSON schema, thinking off, **one retry** on a fixable problem) for those fields only; with `no_llm`, the officer. Bank statement transaction lines are kept for the consistency checks. |
 | 3 Extraction validation | Code | Schema, types, plausible dates, page numbers, required fields. Computes annual income = gross pay × pay periods per year. Failures set `needs_review`. |
+| 3b Document check | d1 (local), then code | Each document's pages go to d1 2B, one page per request, with three choice questions: the type (pay stub, bank statement, other), whose name it shows (the applicant's, another person's, none) and its quality (complete and readable, cut off, blurry or unreadable, a page missing). Code confirms each answer against the upload slot, the form and the extraction results (rule 25), and adds the document flags (see "The document check"). |
 | 4 Financial Calculator | Code | Loan-to-income, monthly payment (36 months if no term), payment-to-income. |
 | 5a Rule and consistency checks | Code | Seven rules (see below); `INCOME_MISMATCH` compares stated income with the pay stub. Consistency checks (`consistency.py`): deposits vs stated income, pay frequency vs deposit pattern, employer name across documents; `warning` flags with `source = consistency`. |
 | 6 Risk Scorer | ML | The EBM's default probability and per-term contributions. |
@@ -678,6 +684,41 @@ whose five tools (`get_application`, `run_calculations`, `check_rules`,
 scripts (Part K); neither is ever official. Why Kev is the only official mode: the speed test
 (below, and the design decision records).
 
+**The document check (d1 2B).** d1 is a 2-billion-parameter decision model with image input,
+served by llama.cpp on the team's computer (`LiquidAI/d1-2B-GGUF:Q8_0`, `D1_BASE_URL`, started by
+`run.py` with `D1_COMMAND`). Its request format was read from the running service, as for Kev: no
+`/openapi.json` or `/docs`; `/v1/models` lists input modalities text, image and video and output
+modality "decisions"; `POST /v1/systemone` takes `{"state", "images": [data URI], "questions"}` and
+answers each `choice` question with the choice, its probabilities and a confidence. Two images in
+one request exceed the server's batch (HTTP 500), so each page is a request of its own and code
+combines the pages (type from page 1; another person's name only if no page shows the applicant;
+quality: the first page with a problem). Only choice questions are used. After extraction and
+before the rules, each document gets three questions on each page with the state "Uploaded as the
+pay stub for <full_name>.", and code confirms (rule 25):
+
+| Flag | Severity | Confirmed when |
+|---|---|---|
+| `DOCUMENT_TYPE_MISMATCH` | critical | d1's type differs from the upload slot and the text or OCR parser found none of the slot's identifying fields (pay stub: gross pay, pay date; bank statement: statement period, opening and closing balance). The parser's own result counts, before any vision fallback, which could otherwise read pay-stub fields off another document |
+| `DOCUMENT_NAME_MISMATCH` | critical | d1 says another person's name and the form's `full_name` isn't in the document's text (text layer or OCR; case, spacing and punctuation ignored) |
+| `DOCUMENT_UNREADABLE` | warning | d1 says cut off, blurry or a page missing and at least one of the document's fields needs review after extraction; the flag says which ("pay stub: cut off") |
+| `DOCUMENT_CHECK_DISAGREES` | warning | d1 reports a problem code doesn't confirm, or code finds one d1 doesn't; the officer sees both. Missing fields on a document of the wrong type are explained by the type, not counted twice |
+
+A d1 answer counts only at or above `DOC_CHECK_THRESHOLD` (0.7). What code can't confirm is a
+warning for the officer, never a rejection. The four codes are reason codes like the others, with
+plain texts for the officer (page 4's evidence shows each flag's rule and d1's and code's findings)
+and for notices ("A document you uploaded belongs to someone else."). Every d1 request has an audit
+row (actor `d1`, its answers, tokens and seconds; never the image). When d1 doesn't answer, the
+check is skipped and logged; nothing else changes.
+
+Tested on the five applications of `test_profiles/doc_check/` through the bulk intake (2 workers):
+every slot's flags matched the expected ones (T1 none; T2 bank statement in the pay stub slot:
+`DOCUMENT_TYPE_MISMATCH`, d1 "bank statement" 0.94; T3 another person's pay stub:
+`DOCUMENT_NAME_MISMATCH`, d1 "another person" 0.995; T4 a cut-off photo: `DOCUMENT_UNREADABLE`, d1
+"cut off" 0.78, gross pay needing review; T5 an electricity bill as the bank statement:
+`DOCUMENT_TYPE_MISMATCH`, d1 "other" 0.82), at a median 4.7 s of d1 time per document with two
+workers sharing it. On all 50 documents of S01 to S25 (all correct) there was no document flag:
+no false alarm. d1 took a median 2.4 s per document there (one page 2.4 s, two pages 4.8 s).
+
 **Kev's safeguards.** Kev's recommendation is checked by code and never decides: a case is marked
 for additional review when Kev is uncertain (`KEV_UNCERTAIN`, top two Q1 probabilities within 0.2)
 or unavailable (`KEV_UNAVAILABLE`, recommended `refer`), when any critical flag is set, and when
@@ -731,6 +772,21 @@ session state is shared across the pages of one browser session).
 | `query_data` | Counts, rates, averages, sums, minimums, maximums and shares from the database, from a query spec the model fills (below) |
 | `explain_feature` | The shape-function summary for one model feature, from the model's `.json` |
 | `get_rules` | The `RULES` thresholds and what each flag means |
+| `create_review` | A review of the whole system's progress for a period (`today`, `week`, `month`, `all`), saved as a file the officer opens and downloads under the answer (see "The review tool") |
+
+**The review tool** (`create_review`, `reports.py`). Asked in the chat ("create a review for this
+week"), it saves `reports/review_<period>_<timestamp>.html` (git-ignored) with an audit row, and the
+chat shows "Open the review" and a download button under the answer. **Code computes every fact**
+(rule 26): applications by status; median processing time (submitted to recommendation) and
+median review time (opened to decision); escalations; approvals executed and expired; outbox
+failures and retries; Kev's recommendations and how often officers agreed (first decisions on
+approve and deny recommendations); events waiting; model cost (logged tokens × the OpenRouter
+provider range in `eval/prices/`); and officer cost (decisions × the 10-minute estimate of
+`docs/production.md` × the BLS wage). Gender appears only in groups of at least 100. The chat model
+(Qwen by default, or the chip chosen) writes only the text around the facts table; every number
+in that text must be in the facts (one retry quoting the stray numbers, then the text is marked).
+Tested on the nine Milestone 3 case databases: every fact equal to an independent query on the
+copy, and every number in the text found in the facts.
 
 **`query_data`: the model never writes SQL (rule 22).** The model fills a JSON spec whose
 fields are enums: `source` (historical_loans, applications, recommendations, flags,
@@ -867,6 +923,8 @@ loan_system/
 ├── run.py              The supervisor: starts and watches every process, one terminal
 ├── workers.py          Worker controls from a second terminal (status, limit, pause, resume)
 ├── bulk.py             Bulk intake: staged application sets, Start, Run again
+├── doc_check.py        The document check: d1 2B per page, confirmed by code
+├── reports.py          The review tool: facts by code, text by the chat model, an HTML file
 ├── resources.py        Measured resources, the worker limit and the suggested number
 ├── workflow.py         Steps 1 to 9 in order, resume, re-run
 ├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback

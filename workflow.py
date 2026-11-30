@@ -403,8 +403,19 @@ def _continue(app_id: int, *, engine, scorer, model: Optional[str], use_llm: boo
                    "needs review" if needs_review else f"documented income {income:,.2f}"
                    if income else "no documented income")
 
-        # 4. Calculations
+        # 3b. Document check: d1 looks at every document, code confirms what it says (rule 25).
         form = stored_form(s, app)
+        if not _ran(app, "document_check", "document check done"):
+            begin("document_check")
+            import doc_check
+            summary = doc_check.check(s, app, form.get("full_name") or app.applicant.full_name)
+            log(s, "document_check", "code", "document check done", app_id,
+                flags={k: v.get("flags") for k, v in summary.items() if isinstance(v, dict)},
+                skipped=summary.get("skipped"))
+            s.commit()
+            finish("document_check")
+
+        # 4. Calculations
         if not app.current_calculations:
             begin("calculations")
             report(STEPS[3], "running", "")

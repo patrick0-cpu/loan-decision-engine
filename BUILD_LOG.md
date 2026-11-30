@@ -259,3 +259,88 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
   queue) and the audit log page stay `st.dataframe`, so their identifiers are in the grid's font.
   Listed under "Waiting for the user".
 
+## Part E. Review tool (chat)
+
+### E. `create_review(period)` — ✅ Done
+- Test: the nine Milestone 3 case databases (`run_m3_cases.py --keep`, 9 of 9 pass after Parts C
+  and D): `create_review(engine, "all")` on each, and every fact compared with an independent query
+  written separately on the same copy (applications and by status, median processing time,
+  escalations, approvals executed and expired, outbox failures and retries, Kev's recommendations,
+  officer decisions, events waiting, model calls): **all equal on all nine**; every number in the
+  model's text was found in the facts (no unverified number, no error). Through the chat ("Create a
+  review of the whole system for all time."): one `create_review` call, successful, 45.9 s, one
+  file, the answer's numbers all from the tool result; the chat shows "Open the review" and a
+  download button. The review HTML was checked in a browser.
+- Changes: new `reports.py` (`facts`, `facts_rows`, `create_review`, `render`); `assistant.py`
+  (`create_review` tool, `Answer.reports`, a 300 s timeout for it); `app/shared.py`
+  (`show_report_link`); `.gitignore` (`reports/`).
+- README sections changed: "Decision modes, Kev and the assistant's tools" ("The review tool",
+  the tool table), the file tree.
+- Decisions: periods are `today` (since 00:00 UTC), `week` (last 7 days), `month` (last 30 days)
+  and `all`. Officer agreement counts each case's first decision against the recommendation shown
+  then, on approve and deny recommendations (refer leaves the decision open and is counted
+  separately). Officer cost uses the 10-minute estimate of `docs/production.md` per decision; the
+  review time shown is the measured median of all recorded reviews. Missing facts go to the model
+  as "not available".
+- Problems: through the chat the review first hit the 30 s per-tool timeout (its text takes 30 to
+  45 s), so the tool reported a timeout, the model called it again, and the timed-out threads still
+  wrote their files (3 reviews for one question). `create_review` now has its own 300 s timeout. Its
+  success was also misread, because the result always carries an `error` key (None when fine);
+  fixed.
+
+## Part F. Document check with d1
+
+### F1. What d1 is asked — ✅ Done
+- Test: format determined from the running service: `/openapi.json` and `/docs` 404; `/v1/models`
+  lists `LiquidAI/d1-2B-GGUF:Q8_0` (input text, image, video; output "decisions"; `total_slots` 4);
+  one request in the user's example shape with a generated SAMPLE image (no applicant data) and
+  `choice` and `noul` questions: HTTP 200, `choice` answers with `choice`, `probabilities`,
+  `confidence`, `noul` with a score, `usage.input_tokens` (905). Two images in one request: HTTP
+  500 "input (557 tokens) is too large to process. increase the physical batch size (current batch
+  size: 512)".
+- Changes: new `doc_check.py` (client, questions, page images, combination, confirmation);
+  `extraction.py` (`document_text`, the parser's text kept for the name match).
+- README sections changed: "Decision modes" ("The document check (d1 2B)").
+- Decisions: one page per request (the batch limit), pages combined in code: type from page 1;
+  another person's name only when no page shows the applicant; quality from the first page with a
+  problem. Only choice questions (no free text). PDF pages rendered at scale 1.2, photos as they
+  are, both fitted to 1,000 px and sent as JPEG. Each request: a 120 s timeout
+  (`D1_TIMEOUT_SECONDS`), one retry on a connection error, an audit row (actor `d1`, the answers,
+  tokens, seconds; never the image).
+- Problems: none.
+
+### F2. Code confirms (rule 25) — ✅ Done
+- Test: see F3.
+- Changes: `doc_check.py` (`check`), `workflow.py` (step 3b after extraction, before the
+  calculations and rules, once per run), `db.py` (flag source `document`, widened in place as rule
+  24 allows), reason-code texts in `oversight.py` (notices), `app/shared.py` (the applicable rule on
+  page 4) and `assistant.py`.
+- README sections changed: "Workflow" (diagram, branch table, steps table), "Decision modes".
+- Decisions: the type is confirmed against the text or OCR parser's own result (the
+  `read by …` audit row's `found`), not the merged result after the vision fallback, so the
+  fallback can't "find" pay-stub fields on another document. Missing fields on a document of the
+  wrong type don't count as a separate quality finding. The name match ignores case, spacing and
+  punctuation, and accepts the name with or without a trailing note in parentheses.
+- Problems: an edit wrote a real line break into a string literal in `extraction.py` (the shell
+  turned `\\n` into a newline); found by the smoke test and fixed, and every project file was then
+  compiled to check for the same problem elsewhere (none).
+
+### F3. Test — ✅ Done
+- Test (database copy, the five applications through the bulk intake and the real supervisor, 2
+  workers = the suggested number with `WORKERS_LIMIT=3`):
+  | Test | Slot flags (pay stub / bank statement) | Expected | d1 on the document under test | d1 s |
+  |---|---|---|---|---|
+  | T1 | none / none | none / none | pay stub 0.97, applicant 0.97, complete | 2.4 |
+  | T2 | `DOCUMENT_TYPE_MISMATCH` / none | same | type bank statement 0.94 (code: no pay-stub field found) | 4.7 |
+  | T3 | `DOCUMENT_NAME_MISMATCH` / none | same | another person 0.995 (code: "Casey Nguyen (test T3)" not in the text) | 2.4 |
+  | T4 | `DOCUMENT_UNREADABLE` / none | same | cut off 0.78 (code: gross pay needs review) | 2.4 |
+  | T5 | none / `DOCUMENT_TYPE_MISMATCH` | same | type other 0.82 (code: no bank-statement field found) | 2.4 |
+  All 10 slots match `expected.json`. d1 seconds per document: median 4.7 s with 2 workers sharing
+  d1 (bank statements have 2 pages). Then S01 to S25 in process: **no document flag on any of the
+  50 documents** (no false alarm); d1 median 2.4 s per document (one page 2.4 s, two pages 4.8 s).
+  The Milestone 3 cases with the document check in the workflow: see the final checks (J).
+- Changes: `test_profiles/doc_check/` committed as provided (fictional, marked SAMPLE).
+- README sections changed: "Decision modes" (the test results).
+- Decisions: none.
+- Problems: none.
+

@@ -1,0 +1,19 @@
+{
+  "event_id": "doccheck-T2",
+  "form": {
+    "full_name": "Blake Moreno (test T2)",
+    "person_income": 57600,
+    "person_education": "Associate",
+    "person_home_ownership": "MORTGAGE",
+    "loan_amnt": 8000,
+    "loan_intent": "EDUCATION",
+    "loan_int_rate": 10.25,
+    "credit_score": 688,
+    "previous_loan_defaults_on_file": "No",
+    "term_months": 36
+  },
+  "documents": {
+    "pay_stub": "T2_wrong_document_in_pay_stub_slot.pdf",
+    "bank_statement": "T2_bank_statement.pdf"
+  }
+}

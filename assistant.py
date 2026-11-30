@@ -29,6 +29,7 @@ from validation import unsupported_numbers
 
 MAX_TOOL_CALLS = 6
 TOOL_TIMEOUT_SECONDS = 30
+TOOL_TIMEOUTS = {"create_review": 300}  # the review writes its text with the chat model
 PARALLEL = True  # False runs a turn's tools one after the other (tests compare both)
 
 FLAG_MEANINGS = {
@@ -47,6 +48,13 @@ FLAG_MEANINGS = {
                                   "doesn't fit the pay stub's pay frequency",
     "EMPLOYER_NAME_INCONSISTENT": "warning (consistency check): an employer named in the "
                                   "deposits differs from the pay stub's employer",
+    "DOCUMENT_TYPE_MISMATCH": "critical (document check): the upload is not the kind of document of "
+                              "its slot (d1, confirmed by code: none of the slot's fields found)",
+    "DOCUMENT_NAME_MISMATCH": "critical (document check): the document shows another person's name "
+                              "(d1, confirmed by code: the applicant's name isn't in its text)",
+    "DOCUMENT_UNREADABLE": "warning (document check): the document is cut off, blurry or missing a page, "
+                           "and some fields need review",
+    "DOCUMENT_CHECK_DISAGREES": "warning (document check): d1 and code disagree about a document",
     "pattern flags": "warning: an inconsistency found by the LLM pattern review, kept only if "
                      "the document fields it cites exist",
 }
@@ -115,6 +123,12 @@ def tool_definitions(context_app_id: Optional[int]) -> list[dict]:
           "required": ["feature"]}),
         ("get_rules", "The rule thresholds and what each flag means",
          {"type": "object", "properties": {}, "required": []}),
+        ("create_review", "Create a review of the whole system's progress (applications, times, "
+                          "escalations, approvals, outbox, Kev and officers, costs) for a period, saved "
+                          "as a file the officer can open and download. Code computes every number.",
+         {"type": "object", "properties": {"period": {"type": "string",
+                                                      "enum": ["today", "week", "month", "all"]}},
+          "required": ["period"]}),
     ]
     return [{"type": "function", "function": {"name": n, "description": d, "parameters": p}}
             for n, d, p in defs]
@@ -147,6 +161,7 @@ class Answer:
     tool_calls: list[dict] = field(default_factory=list)  # tool, arguments, asked, ok, seconds, started
     model: str = ""
     queries: list[dict] = field(default_factory=list)  # query_data results, shown as tables and charts
+    reports: list[dict] = field(default_factory=list)  # reviews created (path, file, period)
     unsupported_numbers: list[str] = field(default_factory=list)
     limit_reached: bool = False
 
@@ -173,6 +188,7 @@ def _ask(question: str, history: list[dict], *, engine, scorer,
     results: list[Any] = []
     calls: list[dict] = []
     queries: list[dict] = []
+    reports: list[dict] = []
     limit = False
     model = model or llm.active_model()
     think = llm.capable(model, "thinking")  # a model that can't think rejects think=true
@@ -192,12 +208,14 @@ def _ask(question: str, history: list[dict], *, engine, scorer,
             batch = reply.tool_calls[:max(0, MAX_TOOL_CALLS - len(calls))]
             if len(batch) < len(reply.tool_calls):
                 limit = True
-            for name, args, result, info in run_tools(s, batch, names, context_app_id, engine, scorer):
+            for name, args, result, info in run_tools(s, batch, names, context_app_id, engine, scorer, model):
                 calls.append({"tool": name, "arguments": args, "asked": asked(args),
                               "ok": "error" not in result, **info})
                 results.append(result)
                 if name == "query_data" and "error" not in result:
                     queries.append(result)
+                if name == "create_review" and result.get("path"):
+                    reports.append({"path": result["path"], "file": result["file"], "period": result["period"]})
                 messages.append({"role": "tool", "tool_name": name,
                                  "content": json.dumps(result, default=str)})
             if limit:
@@ -205,7 +223,7 @@ def _ask(question: str, history: list[dict], *, engine, scorer,
                                  "answer with what you have."})
         s.commit()
     text = reply.content.strip() or "(no answer)"
-    return Answer(text=text, tool_calls=calls, queries=queries, model=reply.model,
+    return Answer(text=text, tool_calls=calls, queries=queries, model=reply.model, reports=reports,
                   unsupported_numbers=unsupported_numbers(text, results), limit_reached=limit)
 
 
@@ -218,7 +236,7 @@ def asked(args: dict) -> str:
 
 
 def run_tools(session: Session, batch: list[dict], names: set[str], context_app_id: Optional[int],
-              engine, scorer) -> list[tuple[str, dict, dict, dict]]:
+              engine, scorer, model: Optional[str] = None) -> list[tuple[str, dict, dict, dict]]:
     """Run one turn's tool calls at the same time, each in its own session with a timeout; the
     results come back in the order the model asked. The audit rows are written in that order."""
     import tracing
@@ -228,7 +246,7 @@ def run_tools(session: Session, batch: list[dict], names: set[str], context_app_
         at = datetime.now(timezone.utc)
         with Session(engine) as own, tracing.span(
                 f"tool: {(call.get('function') or {}).get('name')}", "TOOL") as tsp:
-            name, args, result, log_app = execute_tool(own, call, names, context_app_id, scorer)
+            name, args, result, log_app = execute_tool(own, call, names, context_app_id, scorer, engine, model)
             tsp.set(**{"tool.name": name, "ok": "error" not in result})
         return name, args, result, log_app, at, round(time.monotonic() - started, 3)
 
@@ -236,13 +254,14 @@ def run_tools(session: Session, batch: list[dict], names: set[str], context_app_
     with ThreadPoolExecutor(max_workers=max(1, len(batch)) if PARALLEL else 1) as pool:
         futures = [pool.submit(one, c) for c in batch]
         for call, fut in zip(batch, futures):
+            limit = TOOL_TIMEOUTS.get((call.get("function") or {}).get("name"), TOOL_TIMEOUT_SECONDS)
             try:
-                name, args, result, log_app, at, secs = fut.result(timeout=TOOL_TIMEOUT_SECONDS)
+                name, args, result, log_app, at, secs = fut.result(timeout=limit)
             except FutureTimeout:
                 fn = call.get("function") or {}
                 name, args, log_app = str(fn.get("name")), _args(fn), None
-                result = {"error": f"the tool didn't answer within {TOOL_TIMEOUT_SECONDS} s"}
-                at, secs = datetime.now(timezone.utc), float(TOOL_TIMEOUT_SECONDS)
+                result = {"error": f"the tool didn't answer within {limit} s"}
+                at, secs = datetime.now(timezone.utc), float(limit)
             info = {"started": at.isoformat(timespec="milliseconds"), "seconds": secs}
             log(session, "assistant", "model", f"tool call: {name}", log_app, purpose="assistant",
                 tool=name, arguments=args, ok="error" not in result, started_at=info["started"],
@@ -262,7 +281,7 @@ def _args(fn: dict) -> dict:
 
 
 def execute_tool(session: Session, call: dict, names: set[str], context_app_id: Optional[int],
-                 scorer) -> tuple[str, dict, dict, Optional[int]]:
+                 scorer, engine=None, model: Optional[str] = None) -> tuple[str, dict, dict, Optional[int]]:
     """One tool call in its own session. Returns (name, arguments, result, application id for
     the audit row)."""
     fn = call.get("function") or {}
@@ -286,6 +305,13 @@ def execute_tool(session: Session, call: dict, names: set[str], context_app_id: 
         result = query.run(args)
     elif name == "explain_feature":
         result = explain_feature(scorer, args.get("feature"))
+    elif name == "create_review":
+        import reports
+        r = reports.create_review(engine, str(args.get("period") or "all"), model=model)
+        result = {"error": r["error"]} if not r.get("path") else {"file": r["file"], "path": r["path"], "period": r["period"],
+                                         "facts": r["facts"], "unverified_numbers": r["unverified_numbers"],
+                                         "note": "The review is saved; the officer can open and download it "
+                                                 "under this answer."}
     else:
         result = get_rules()
     log_app = context_app_id if context_app_id is not None else (

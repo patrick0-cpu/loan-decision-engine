@@ -342,11 +342,22 @@ def applicable_rule(flag) -> str:
                                       "frequency over the statement period.",
         "EMPLOYER_NAME_INCONSISTENT": "An employer named in the deposits must match the pay "
                                       "stub's employer.",
+        "DOCUMENT_TYPE_MISMATCH": "Each upload slot must hold that kind of document: d1 read another "
+                                  "type, and the parser found none of the slot's identifying fields "
+                                  "(confirmed by code).",
+        "DOCUMENT_NAME_MISMATCH": "The documents must be the applicant's: d1 saw another person's name, "
+                                  "and the form's name isn't in the document's text (confirmed by code).",
+        "DOCUMENT_UNREADABLE": "A document must be complete and readable: d1 saw it cut off, blurry or "
+                               "missing a page, and fields still need review after extraction.",
+        "DOCUMENT_CHECK_DISAGREES": "d1 and code disagree about a document; the officer checks it "
+                                    "(both findings are shown). Never a rejection.",
     }
     if flag.code in texts:
         return texts[flag.code]
     if flag.source == "consistency":
         return "Consistency check between the documents and the form (code)."
+    if flag.source == "document":
+        return "Document check: d1 looked at the document; code confirmed it."
     if flag.source == "pattern":
         return "Pattern finding by the LLM, kept only because its cited fields exist."
     return ""

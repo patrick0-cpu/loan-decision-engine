@@ -232,6 +232,7 @@ class Supervisor:
             self.step("school server", False, time.time() - t0, "no answer to /api/tags", means)
             return
         model = llm.active_model()
+        threading.Thread(target=lambda: llm.tool_models(refresh=True), daemon=True).start()  # chat chips
         if llm.is_loaded(model):
             self.step("school server", True, time.time() - t0, f"answers; {model} already loaded")
             return

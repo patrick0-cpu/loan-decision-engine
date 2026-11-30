@@ -1,0 +1,19 @@
+{
+  "event_id": "doccheck-T4",
+  "form": {
+    "full_name": "Dana Whitfield (test T4)",
+    "person_income": 52000,
+    "person_education": "High School",
+    "person_home_ownership": "RENT",
+    "loan_amnt": 6000,
+    "loan_intent": "MEDICAL",
+    "loan_int_rate": 13.4,
+    "credit_score": 664,
+    "previous_loan_defaults_on_file": "No",
+    "term_months": 36
+  },
+  "documents": {
+    "pay_stub": "T4_pay_stub_photo_cut_off.jpg",
+    "bank_statement": "T4_bank_statement.pdf"
+  }
+}

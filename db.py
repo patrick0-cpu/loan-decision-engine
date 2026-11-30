@@ -268,7 +268,7 @@ class Calculation(Base):
     application: Mapped[Application] = relationship(back_populates="calculations")
 
 
-FLAG_SOURCES = ("rule", "pattern", "consistency")
+FLAG_SOURCES = ("rule", "pattern", "consistency", "document")
 
 
 class Flag(Base):

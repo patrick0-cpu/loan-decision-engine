@@ -1,0 +1,19 @@
+{
+  "event_id": "doccheck-T1",
+  "form": {
+    "full_name": "Avery Collins (test T1)",
+    "person_income": 62400,
+    "person_education": "Bachelor",
+    "person_home_ownership": "RENT",
+    "loan_amnt": 9000,
+    "loan_intent": "PERSONAL",
+    "loan_int_rate": 11.5,
+    "credit_score": 702,
+    "previous_loan_defaults_on_file": "No",
+    "term_months": 36
+  },
+  "documents": {
+    "pay_stub": "T1_pay_stub.pdf",
+    "bank_statement": "T1_bank_statement.pdf"
+  }
+}

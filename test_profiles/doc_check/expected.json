@@ -1,0 +1,45 @@
+{
+  "about": "Expected d1 document-check flags per upload slot. Only the four document-check codes (DOCUMENT_TYPE_MISMATCH, DOCUMENT_NAME_MISMATCH, DOCUMENT_UNREADABLE, DOCUMENT_CHECK_DISAGREES) are compared; an empty list means none of them may appear on that slot.",
+  "tests": {
+    "T1": {
+      "situation": "Both documents correct",
+      "pay_stub": [],
+      "bank_statement": [],
+      "document_under_test": "T1_pay_stub.pdf"
+    },
+    "T2": {
+      "situation": "The applicant's bank statement uploaded as the pay stub",
+      "pay_stub": [
+        "DOCUMENT_TYPE_MISMATCH"
+      ],
+      "bank_statement": [],
+      "document_under_test": "T2_wrong_document_in_pay_stub_slot.pdf"
+    },
+    "T3": {
+      "situation": "Pay stub of another person (Morgan Reyes), same employer and pay",
+      "pay_stub": [
+        "DOCUMENT_NAME_MISMATCH"
+      ],
+      "bank_statement": [],
+      "document_under_test": "T3_pay_stub_other_person.pdf"
+    },
+    "T4": {
+      "situation": "Photo of the pay stub, bottom cut off: earnings, deductions and net pay missing",
+      "pay_stub": [
+        "DOCUMENT_UNREADABLE"
+      ],
+      "bank_statement": [],
+      "document_under_test": "T4_pay_stub_photo_cut_off.jpg",
+      "note": "Gross pay can't be read, so extraction leaves it needs_review; other flags caused by the missing income (for example the vision fallback or EXTRACTION_NEEDS_REVIEW) are expected too."
+    },
+    "T5": {
+      "situation": "A utility bill in the applicant's name uploaded as the bank statement",
+      "pay_stub": [],
+      "bank_statement": [
+        "DOCUMENT_TYPE_MISMATCH"
+      ],
+      "document_under_test": "T5_utility_bill_in_bank_statement_slot.pdf",
+      "note": "With no bank statement, the deposit checks have nothing to compare; flags from that are expected too."
+    }
+  }
+}

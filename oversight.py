@@ -33,6 +33,10 @@ REASON_TEXT = {
     "PAY_FREQUENCY_INCONSISTENT": "The pay schedule on your pay stub does not match the deposits "
                                   "on your bank statement.",
     "EMPLOYER_NAME_INCONSISTENT": "The employer named on your documents is not the same.",
+    "DOCUMENT_TYPE_MISMATCH": "A document you uploaded is not the kind of document requested.",
+    "DOCUMENT_NAME_MISMATCH": "A document you uploaded belongs to someone else.",
+    "DOCUMENT_UNREADABLE": "A document you uploaded is incomplete or can't be read.",
+    "DOCUMENT_CHECK_DISAGREES": "A document you uploaded needs to be checked again.",
     "INSUFFICIENT_INCOME": "Your income is insufficient for the amount requested.",
     "HIGH_DEBT_BURDEN": "Your debt burden would be too high.",
     "WEAK_CREDIT_HISTORY": "Your credit history is limited or weak.",
