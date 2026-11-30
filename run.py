@@ -578,7 +578,23 @@ def status() -> None:
         print(f"{'supervisor':10} unknown ({exc})")
 
 
+def _venv_python() -> Optional[Path]:
+    exe = ROOT / ".venv" / ("Scripts/python.exe" if WINDOWS else "bin/python")
+    return exe if exe.exists() else None
+
+
 def main():
+    venv = _venv_python()
+    if venv is not None and Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
+        # Started with another Python (for example Anaconda's): it lacks the project's packages,
+        # and every child process would use it too. Run again with the project's environment.
+        print(f"[run] using the project's environment: {venv}", flush=True)
+        child = subprocess.Popen([str(venv), str(Path(__file__).resolve()), *sys.argv[1:]], cwd=str(ROOT))
+        while True:
+            try:
+                sys.exit(child.wait())
+            except KeyboardInterrupt:  # Ctrl+C reaches the child too; wait for its clean stop
+                continue
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", nargs="?", default="start", choices=["start", "status"])
     p.add_argument("--no-browser", action="store_true", help="don't open the dashboard in the browser")
