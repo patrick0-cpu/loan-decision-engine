@@ -60,3 +60,9 @@ def inbox_dir() -> Path:
     """Where new-application files are dropped (INBOX_DIR; tests point it at a scratch folder)."""
     path = Path(os.getenv("INBOX_DIR") or PROJECT_ROOT / "inbox")
     return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def staging_dir() -> Path:
+    """Where bulk-intake sets wait for Start (STAGING_DIR; tests point it at a scratch folder)."""
+    path = Path(os.getenv("STAGING_DIR") or PROJECT_ROOT / "staging")
+    return path if path.is_absolute() else PROJECT_ROOT / path

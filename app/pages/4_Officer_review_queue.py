@@ -20,7 +20,7 @@ REC_LABELS = {"approve": "🟢 approve", "deny": "🔴 deny", "refer": "🟡 ref
 
 st.title("Officer review queue")
 st.caption("Decisions, approvals and interventions are recorded here as events; the worker "
-           "(`python worker.py`) applies them and carries out approved actions. Nothing is sent "
+           "(started by `python run.py`) applies them and carries out approved actions. Nothing is sent "
            "or booked from this page.")
 
 if message := st.session_state.pop("review_message", None):

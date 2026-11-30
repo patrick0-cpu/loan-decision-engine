@@ -6,6 +6,8 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from typing import Optional
+
 import pandas as pd  # noqa: E402
 import math  # noqa: E402
 
@@ -398,21 +400,20 @@ def show_oversight(app: Application):
         st.caption("No input snapshot for this case yet.")
     if app.approvals:
         st.markdown("**Approvals**")
-        st.dataframe(pd.DataFrame([{
+        id_table(pd.DataFrame([{
             "Action": a.action, "By": a.decided_by, "Role": a.role, "Decision": a.decision,
             "Content hash": a.content_hash[:12], "Expires (UTC)": f"{a.expires_at:%Y-%m-%d %H:%M}",
             "Used": f"{a.used_at:%H:%M:%S}" if a.used_at else "",
             "State": "expired" if a.expired_at else ("invalidated: " + (a.invalid_reason or "")
                                                      if a.invalidated_at else "valid")}
-            for a in sorted(app.approvals, key=lambda a: a.created_at)]),
-            hide_index=True, width="stretch")
+            for a in sorted(app.approvals, key=lambda a: a.created_at)]), ["Content hash"])
     if app.outbox:
         st.markdown("**External actions (outbox)**")
-        st.dataframe(pd.DataFrame([{
+        id_table(pd.DataFrame([{
             "Action": o.action, "Target": o.target, "Status": o.status, "Attempts": o.attempts,
             "Lookups": o.lookups, "Idempotency key": o.idempotency_key,
             "Last error": o.last_error or ""} for o in sorted(app.outbox, key=lambda o: o.created_at)]),
-            hide_index=True, width="stretch")
+            ["Idempotency key"])
 
 
 def settings_duration_text(base: str) -> str:
@@ -645,20 +646,143 @@ div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) {
   background: rgba(42, 120, 214, 0.16);             /* user: the dashboard's blue */
 }
 div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]) p { text-align: right; }
+/* the chat panel stays in view while the page scrolls */
+div.st-key-chat-panel { position: sticky; top: 3.5rem; align-self: flex-start; }
+/* identifiers (ids, hashes, keys) in Courier New */
+code, .mono, div.st-key-chat-panel code { font-family: "Courier New", Courier, monospace !important; }
 </style>
 """
 CONTEXT_KEY = "chat_app_id"  # pages 3 and 4 store the application on screen here
+DEFAULT_CHAT_MODEL = "qwen3.5:35b"
+CHIP_COLORS = ["#4FC3F7", "#81C784", "#FFB74D", "#F06292", "#BA68C8", "#4DD0E1", "#AED581",
+               "#FFD54F", "#E57373", "#9575CD", "#4DB6AC", "#FF8A65", "#90A4AE", "#DCE775"]
 
 
 def page_layout():
     """Split the page into content (left, about three quarters) and the assistant panel (right).
-    The panel renders first, so it still shows when the page calls st.stop() later. On narrow
-    screens Streamlit stacks the columns, which puts the panel below the content."""
+    The panel renders first, so it still shows when the page calls st.stop() later; it is sticky,
+    so it stays in view while the page scrolls. The conversation is kept in st.session_state,
+    which Streamlit shares across the pages of one browser session. On narrow screens Streamlit
+    stacks the columns, which puts the panel below the content."""
     main, side = st.columns([3, 1], gap="medium")
     with side:
-        chat_panel()
+        with st.container(key="chat-panel"):
+            chat_panel()
     main.__enter__()  # everything the page draws after this call goes into the left column
     return main
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _tool_models() -> dict:
+    import llm
+    return llm.tool_models()
+
+
+@st.cache_data(ttl=20, show_spinner=False)
+def _loaded_models() -> list[str]:
+    import llm
+    return [m["name"] for m in llm.loaded_models(timeout=5)]
+
+
+def chat_models() -> list[str]:
+    """Models that can use tools, read from the school server (llm.tool_models); the default
+    first."""
+    names = [m["name"] for m in (_tool_models().get("models") or []) if m.get("tools")]
+    if DEFAULT_CHAT_MODEL in names:
+        names.remove(DEFAULT_CHAT_MODEL)
+        names.insert(0, DEFAULT_CHAT_MODEL)
+    return names
+
+
+def model_chips() -> str:
+    """The chat model chips above the input: short uppercase labels, each in its own color with a
+    thin border of that color; the selected one filled. A dot marks models loaded on the server.
+    The choice applies to the chat and the review tool only (the vision fallback stays on Qwen)."""
+    names = chat_models() or [DEFAULT_CHAT_MODEL]
+    loaded = set(_loaded_models())
+    st.session_state.setdefault("chat_model", DEFAULT_CHAT_MODEL if DEFAULT_CHAT_MODEL in names else names[0])
+    if st.session_state["chat_model"] not in names:
+        st.session_state["chat_model"] = names[0]
+    css = ["<style>",
+           "div.st-key-chat-chips div[data-testid='stButtonGroup'] { gap: 0.3rem; flex-wrap: wrap; }",
+           "div.st-key-chat-chips button { background: transparent !important; border-radius: 999px !important;"
+           " padding: 0.05rem 0.55rem !important; min-height: 1.4rem !important; }",
+           "div.st-key-chat-chips button p { font-size: 0.66rem !important; text-transform: uppercase;"
+           " letter-spacing: 0.04em; font-weight: 600; }"]
+    for i, _ in enumerate(names):
+        c = CHIP_COLORS[i % len(CHIP_COLORS)]
+        sel = f"div.st-key-chat-chips div[data-testid='stButtonGroup'] > div > button:nth-of-type({i + 1})"
+        css.append(f"{sel} {{ border: 1px solid {c} !important; color: {c} !important; }}")
+        css.append(f"{sel} p {{ color: {c} !important; }}")
+        css.append(f"{sel}[aria-checked='true'] {{ background: {c} !important; }}")
+        css.append(f"{sel}[aria-checked='true'] p {{ color: #111 !important; }}")
+    css.append("</style>")
+    st.markdown("\n".join(css), unsafe_allow_html=True)
+    with st.container(key="chat-chips"):
+        choice = st.pills("Chat model", names, key="chat-model-pick", label_visibility="collapsed",
+                          default=st.session_state["chat_model"],
+                          format_func=lambda n: f"{n} ●" if n in loaded else n)
+    if choice:
+        st.session_state["chat_model"] = choice
+    st.caption(f"Tools: {len(names)} school-server models that can use tools "
+               f"(checked {(_tool_models().get('checked_at') or '')[:10]}); ● loaded now.")
+    return st.session_state["chat_model"]
+
+
+ID_HINTS = ("event", "key", "hash", "run", "trace", "worker", "case", "application", "id", "sample",
+            "snapshot", "pid", "action id")
+
+
+def id_table(df: pd.DataFrame, id_cols: Optional[list[str]] = None, max_height: int = 420) -> None:
+    """A read-only table as HTML, so identifiers (ids, hashes, idempotency keys, sample ids) show
+    in Courier New and everything else in the normal font. st.dataframe draws its cells on a
+    canvas with one font, so this is used for the tables that show identifiers."""
+    import html as _html
+    if df.empty:
+        st.caption("No rows.")
+        return
+    cols = list(df.columns)
+    ids = set(id_cols if id_cols is not None else
+              [c for c in cols if any(h == str(c).lower() or str(c).lower().startswith(h + " ")
+                                      or str(c).lower().endswith(" " + h) for h in ID_HINTS)])
+    head = "".join(f"<th>{_html.escape(str(c))}</th>" for c in cols)
+    body = []
+    for _, row in df.iterrows():
+        cells = []
+        for c in cols:
+            v = row[c]
+            text = "" if v is None or (isinstance(v, float) and pd.isna(v)) else str(v)
+            cls = []
+            if c in ids:
+                cls.append("mono")
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and c not in ids:
+                cls.append("num")
+            cells.append(f"<td class='{' '.join(cls)}'>{_html.escape(text)}</td>")
+        body.append("<tr>" + "".join(cells) + "</tr>")
+    st.markdown(
+        "<style>.idt-wrap{max-height:%dpx;overflow:auto;border:1px solid rgba(137,135,129,.3);border-radius:8px}"
+        ".idt{border-collapse:collapse;width:100%%;font-size:.86rem}"
+        ".idt th{position:sticky;top:0;background:rgba(137,135,129,.18);text-align:left;font-weight:600;padding:.35rem .55rem}"
+        ".idt td{padding:.3rem .55rem;border-top:1px solid rgba(137,135,129,.18)}"
+        ".idt td.mono{font-family:'Courier New',Courier,monospace}"
+        ".idt td.num{text-align:right;font-variant-numeric:tabular-nums}</style>" % max_height
+        + "<div class='idt-wrap'><table class='idt'><thead><tr>" + head + "</tr></thead><tbody>"
+        + "".join(body) + "</tbody></table></div>", unsafe_allow_html=True)
+
+
+def show_tools_used(turn: dict) -> None:
+    """Under an answer: each tool the assistant used, what it was asked, its time, and whether it
+    succeeded, with the model that answered."""
+    tools = turn.get("tools") or []
+    lines = [f"Model `{turn.get('model') or '?'}`"]
+    for c in tools:
+        if isinstance(c, dict):
+            lines.append(f"{'✓' if c.get('ok') else '✗'} **{c['tool']}**: {c.get('asked', '')} "
+                         f"· {c.get('seconds', 0):.2f} s" + ("" if c.get("ok") else " · failed"))
+        else:
+            lines.append(f"**{c}**")
+    with st.expander(f"Tools used ({len(tools)})", expanded=False):
+        st.markdown("  \n".join(lines))
 
 
 def show_query(q: dict):
@@ -698,13 +822,13 @@ def chat_panel():
         st.info("Assistant unavailable." + ("" if ok else " The LLM server did not answer."),
                 icon="💬")
         return
-    st.caption(f"Model {model_name}. Answers questions about the data and applications. "
-               "It can't make or change decisions.")
+    st.caption("Answers questions about the data and applications. It can't make or change "
+               "decisions.")
     app_id = st.session_state.get(CONTEXT_KEY)
     if app_id is not None:
-        st.caption(f"Context: application #{app_id}")
+        st.caption(f"Context: application `#{app_id}`")
     history = st.session_state.setdefault("chat_history", [])
-    box = st.container(height=460)
+    box = st.container(height=420)
     with box:
         for turn in history:
             with st.chat_message(turn["role"]):
@@ -713,8 +837,11 @@ def chat_panel():
                     st.warning(turn["warning"], icon="⚠️")
                 for q in turn.get("queries") or []:
                     show_query(q)
-                if turn.get("tools"):
-                    st.caption("Tools: " + ", ".join(turn["tools"]))
+                for r in turn.get("reports") or []:
+                    show_report_link(r)
+                if turn["role"] == "assistant":
+                    show_tools_used(turn)
+    chosen = model_chips()
     question = st.chat_input("Ask about the data or an application", key="chat-input")
     if st.button("Clear chat", key="chat-clear"):
         st.session_state["chat_history"] = []
@@ -724,21 +851,35 @@ def chat_panel():
             with st.chat_message("user"):
                 st.markdown(question)
             with st.chat_message("assistant"):
-                with st.spinner("Thinking…"):
+                loading = chosen not in set(_loaded_models())
+                with st.spinner("Model loading on the school server…" if loading else "Thinking…"):
                     try:
                         plain = [{"role": t["role"], "content": t["content"]} for t in history]
                         answer = ask(question, plain, engine=engine(), scorer=model,
-                                     context_app_id=app_id, model=model_name)
+                                     context_app_id=app_id, model=chosen)
                         text = answer.text
                         warning = ("Unverified numbers: " + ", ".join(answer.unsupported_numbers)
                                    + ". They don't match any tool result; check before relying "
                                    "on them.") if answer.unsupported_numbers else None
-                        tools = [c["tool"] for c in answer.tool_calls]
-                        queries = answer.queries
+                        tools, queries = answer.tool_calls, answer.queries
+                        reports, used = getattr(answer, "reports", []), answer.model or chosen
                     except Exception as exc:  # the page keeps working without the assistant
                         text, warning, tools = "Assistant unavailable right now.", str(exc)[:300], []
-                        queries = []
+                        queries, reports, used = [], [], chosen
+        _loaded_models.clear()
         history += [{"role": "user", "content": question},
                     {"role": "assistant", "content": text, "warning": warning, "tools": tools,
-                     "queries": queries}]
+                     "queries": queries, "reports": reports, "model": used}]
         st.rerun()
+
+
+def show_report_link(r: dict) -> None:
+    """A review created by the review tool: open and download it from the chat."""
+    from pathlib import Path as _P
+    path = _P(r.get("path") or "")
+    if path.exists():
+        st.download_button(f"Download {path.name}", data=path.read_bytes(), file_name=path.name,
+                           mime="text/html", key=f"dl-{path.name}")
+        with st.expander("Open the review", expanded=False):
+            import streamlit.components.v1 as components
+            components.html(path.read_text(encoding="utf-8"), height=480, scrolling=True)

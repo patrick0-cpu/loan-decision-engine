@@ -336,16 +336,18 @@ Resume never loops on its own.
 
 ## Events and the worker
 
-The dashboard never performs an external action: it only records **events**. A separate process,
-the **worker** (`python worker.py`), applies them. Event sources:
+The dashboard never performs an external action or starts a process: it only records
+**events**. Workers, started and watched by the supervisor (`python run.py`), apply them. Event
+sources:
 
 | Source | Event | How it arrives |
 |---|---|---|
-| New application | `application_submitted` | A JSON file plus its documents dropped into `inbox/` (a simulated webhook; the file carries an `event_id`), or page 3, which stores the uploads and records the event |
+| New application | `application_submitted` | A JSON file plus its documents dropped into `inbox/` (a simulated webhook; the file carries an `event_id`), page 3's form, which stores the uploads and records the event, or page 3's bulk intake (below) |
 | Reviewer | `review_decision`, `notice_approval`, `rerun_checks`, `resume_run`, `mark_stopped` | Page 4 |
 | Operations | `cancel_action`, `retry_action`, `pause_sending`, `resume_sending` | The Operations page |
 | Timers | `review_deadline`, `approval_expired` | Checked by the worker every cycle |
 | Receiver | `receiver_confirmation` | Recorded when the receiver confirms an action (directly or by lookup) |
+| Worker controls | `workers_limit`, `workers_pause`, `workers_resume`, `workers_selected` | The Operations page, page 3's worker selector, or `python workers.py`; applied by the supervisor |
 
 Each worker cycle reclaims events stuck in `processing` (a worker that was killed), picks up inbox
 files (moving them to `inbox/processed/`), fires due timers, applies pending events one at a
@@ -361,9 +363,87 @@ exits.
   that moved on) are rejected by the state machine and logged; the event ends `rejected` with the
   reason.
 - **A worker killed mid-event:** the event stays `processing` and is reclaimed after
-  `EVENT_CLAIM_TIMEOUT_MINUTES`. A new-application event finds the application it already
-  created (`applications.source_event_id`) and continues it from its first missing step, so
-  nothing is created or done twice.
+  `EVENT_CLAIM_TIMEOUT_MINUTES` (or released at once when the supervisor stops a busy worker on
+  Ctrl+C). A new-application event finds the application it already created
+  (`applications.source_event_id`) and continues it from its first missing step, so nothing is
+  created or done twice.
+
+### Workers
+
+- **One permanent worker** (`worker-main`) handles everything that isn't processing an
+  application: timers (review deadlines, approval expiries), the inbox, the outbox, reviewer
+  decisions, approvals and Operations controls. It always runs while the system runs, and the
+  supervisor restarts it if it stops.
+- **Application workers start on demand.** Application events (`application_submitted`,
+  `rerun_checks`, `resume_run`) are taken only by application workers. When one is waiting and
+  fewer application workers run than the limit, the supervisor starts one (`worker-1`,
+  `worker-2`, …). A worker takes the next waiting application when it finishes one, and exits when
+  none is left. So there is one worker per application in progress, never more than the limit,
+  and none idle; beyond the limit, applications wait and are claimed in order. Each worker's id
+  starts its log lines and is stored on the events it claims (`events.worker_id`).
+- **The limit** (`WORKERS_LIMIT=auto`) comes from the resources measured at startup
+  (`resources.py`):
+
+  | Term | Formula | Why |
+  |---|---|---|
+  | CPU | cores − 2; (cores − 2) ÷ 2 without a GPU | 2 cores stay free for Streamlit, the supervisor and the local model servers' threads; without a GPU, Kev and d1 compute on the CPU too |
+  | Memory | (available memory − 1 GB) ÷ memory per application worker | 1 GB stays free for Streamlit (about 0.1 GB measured) and the system; memory per worker is the peak measured on a running application worker, 0.5 GB until then |
+  | GPU | read with `nvidia-smi` (name, total and free memory) | It counts through the CPU term only: application workers don't use the GPU, they queue requests to Kev and d1, which hold their models in GPU memory |
+  | Limit | max(1, min(CPU, memory)) | |
+
+  A whole number in `WORKERS_LIMIT` replaces the formula; the Operations page and `python
+  workers.py limit N` change it while the system runs. On the development computer (32 logical
+  cores, 15.6 GB, RTX 4070 Laptop GPU) about 1 GB of memory was free while Kev, d1 and the other
+  programs ran, so the automatic limit was 1.
+- **The suggested number of workers** (shown on page 3 and the Operations page, and the default
+  of page 3's selector) is
+  `suggested = max(1, min(limit − 1, floor(kev_slots ÷ kev_share)))`, 1 when the limit is 1.
+  `kev_slots` is how many requests Kev serves at once (`total_slots` from `/props`; 4 here);
+  `kev_share` is the median share of an application's worker time spent waiting for Kev, from the
+  step timings in `audit_log` (before any run, from the newest `cost_model.json` with
+  per-application rows: 0.85 on 2026-11-30). With s slots and each application waiting a share k
+  for Kev, about s ÷ k workers keep Kev's slots busy; past that number extra workers mostly wait
+  for Kev. The reason is shown with it, for example "2 workers: Kev answers 4 requests at a time
+  and takes about 85% of each application's time (capped at the limit 3 minus 1)".
+- **Controls**: the Operations page's "Workers" section (the permanent worker and each
+  application worker with its id, pid, application and start time; the resources found; the auto
+  limit, the suggested number with its reason and the current limit; change the limit, pause or
+  resume starting new application workers) and `python workers.py` record control events (rule
+  16), which the supervisor applies within a second. Lowering the limit or pausing never stops a
+  worker mid-application: running workers finish their application, and no new one starts beyond
+  the limit.
+- **Several workers on SQLite.** Claiming stays one `UPDATE … WHERE status = 'pending'`; every
+  write is a short transaction. Tested with the five `test_profiles/doc_check/` applications and
+  2 workers: every event processed exactly once (one attempt each, one application per event), no
+  "database is locked" error, and the same statuses, recommendations and flags as a run with 1
+  worker.
+
+### Bulk intake (page 3)
+
+A "Bulk intake" tab on page 3 submits many applications at once:
+- **Upload** a zip, or several files at once, holding application sets in the inbox format (one
+  JSON per application with `event_id`, the intake form and which file goes in each document
+  slot, plus its documents; `test_profiles/doc_check/` is an example).
+- **Staged queue:** every set appears in a table before anything is processed: applicant name,
+  its two documents, and the step 1 checks (required form fields, both documents present,
+  PDF/PNG/JPG by signature, at most 10 MB). An invalid set shows the reason and is never
+  submitted; an `event_id` already used shows as a duplicate. Staging creates no application and
+  no event: sets wait in `staged_applications` and `staging/` (git-ignored) until they are
+  started or removed, one at a time or all at once.
+- **Workers for the run:** a selector from 1 to the current limit, set to the suggested number by
+  default, with its reason; changing it records a control event.
+- **Start processing** records one `application_submitted` event per valid set (each with
+  `max_workers`, the number selected), and the supervisor runs them with at most that many
+  application workers. The documents are then stored like any upload (`uploads/<id>/`, with
+  their hash); the staged row stays, marked submitted, with the application id, and the staged
+  files stay until the batch is cleared. Uploading a started set again shows it as a duplicate.
+- **Run again** (one row or the whole batch) submits the same sets again as new runs: event id
+  `<event_id>-run<N>`, a new application each, the run number shown in the queue. Earlier runs and
+  their results stay as they are, so runs can be compared. **Clear batch** deletes the staged
+  files and rows, never applications.
+- **Progress:** the same table shows each application's status as it moves (waiting,
+  processing, in review, stopped incomplete, failed), with "Open case" for page 4 and a summary
+  line (done, in progress, waiting, failed).
 
 ## Human oversight
 
@@ -613,6 +693,34 @@ enters the queue and again only when its snapshot changes; showing the queue nev
 If any waiting case has no score (Kev down), the whole queue is "ordered by rules" (critical
 flags, then time waiting). Kev never receives gender or age (the summary doesn't contain them).
 
+**The chat panel.** The assistant sits in a panel on the right of every page; it stays in view
+while the page scrolls, and the conversation is kept when the user changes page (Streamlit's
+session state is shared across the pages of one browser session).
+
+- **Model chips:** above the input, one chip per school-server model that can use tools, found
+  from the server itself: each model in `/api/tags`, its `capabilities` from `/api/show`
+  (`tools`); a model that reports no capabilities counts only if one test tool call returns a
+  valid call; embedding models are skipped. The result is cached with its date
+  (`.run/chat_models.json`) and refreshed at startup. Each chip is a short uppercase label in its
+  own color with a thin border of that color; the selected one is filled. A dot marks models
+  loaded on the server right now (`/api/ps`). The default is `qwen3.5:35b`; the choice applies to
+  the chat and the review tool only (the vision fallback stays on Qwen). Thinking is requested
+  only from models that report the `thinking` capability. Every chat call logs the model used.
+- **Model loading:** while the chosen model isn't loaded on the server, the panel says "Model
+  loading on the school server…" instead of appearing frozen.
+- **Tools at the same time:** when the model asks for several tools in one turn, they run at the
+  same time, each with its own database session and a 30-second timeout; the results go back in
+  the order the model asked, and the limit of 6 tool calls per question stays. Tested with a
+  question that needs `get_recommendation` and `score_risk`: their runs overlapped when
+  concurrent and didn't when sequential, and the answer was the same.
+- **Tools used:** under each answer, the model that answered and each tool it used: its name,
+  what it was asked (shortened), how long it took, and whether it succeeded.
+- **Identifiers in Courier New:** application, event, run, worker and trace ids, snapshot and
+  content hashes, idempotency keys and sample ids show in Courier New: inline as code, and in the
+  read-only tables that list them (bulk intake, workers, approvals, outbox, receiver, recent
+  errors, run timeline), which render as HTML for that reason. Tables you select rows in (the
+  monitor's case list, page 4's queue) and the audit log stay interactive grids, drawn in one font.
+
 **Assistant chat tools** (the panel on every page)
 
 | Tool | Returns |
@@ -758,6 +866,7 @@ loan_system/
 ├── worker.py           The worker: inbox, timers, events, outbox (python worker.py [--once])
 ├── run.py              The supervisor: starts and watches every process, one terminal
 ├── workers.py          Worker controls from a second terminal (status, limit, pause, resume)
+├── bulk.py             Bulk intake: staged application sets, Start, Run again
 ├── resources.py        Measured resources, the worker limit and the suggested number
 ├── workflow.py         Steps 1 to 9 in order, resume, re-run
 ├── extraction.py       Step 2: text layer, OCR, label parser, vision fallback

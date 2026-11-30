@@ -345,7 +345,7 @@ class Supervisor:
         from db import Control, log as audit, utcnow
         engine = self._db()
         while (ev := events.claim_next(engine, only=events.SUPERVISOR_TYPES, worker_id="supervisor")) is not None:
-            who = (ev.payload or {}).get("by") or ev.source
+            who = (ev.payload or {}).get("by") or (ev.payload or {}).get("officer") or ev.source
             with Session(engine) as s:
                 if ev.type == "workers_limit":
                     value = (ev.payload or {}).get("limit")

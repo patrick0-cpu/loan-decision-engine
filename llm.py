@@ -156,6 +156,75 @@ def warm_up(model: Optional[str] = None, timeout: float = 300) -> float:
     return details["duration_seconds"]
 
 
+CHAT_MODELS_CACHE = PROJECT_ROOT / ".run" / "chat_models.json"
+
+
+def _show(cfg: dict, model: str) -> Optional[list]:
+    """A model's capabilities from /api/show, or None when the server doesn't report them."""
+    try:
+        r = _school(cfg).post(f"{cfg['base_url']}/api/show", headers=_headers(cfg),
+                              json={"model": model}, timeout=20)
+        r.raise_for_status()
+        caps = r.json().get("capabilities")
+        return list(caps) if isinstance(caps, list) else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _probe_tools(cfg: dict, model: str) -> bool:
+    """No capabilities reported: one minimal request with a test tool; tool-capable only if the
+    reply holds a valid call of that tool."""
+    tool = {"type": "function", "function": {"name": "get_time", "description": "Current time",
+                                             "parameters": {"type": "object", "properties": {}}}}
+    try:
+        r = _school(cfg).post(f"{cfg['base_url']}/api/chat", headers=_headers(cfg), timeout=120, json={
+            "model": model, "stream": False, "keep_alive": cfg["keep_alive"], "tools": [tool],
+            "messages": [{"role": "user", "content": "Call the get_time tool."}],
+            "options": {"temperature": 0, "num_predict": 64}})
+        calls = ((r.json().get("message") or {}).get("tool_calls") or []) if r.ok else []
+        return any((c.get("function") or {}).get("name") == "get_time" for c in calls)
+    except (requests.RequestException, ValueError):
+        return False
+
+
+def tool_models(refresh: bool = False) -> dict:
+    """The school server's models that can use tools, found from the server itself: each model in
+    /api/tags, its `capabilities` from /api/show (with "tools"); embedding models skipped; a
+    model with no reported capabilities counts only if a test tool call works. Cached with its
+    date in .run/chat_models.json; refreshed at startup (run.py) or with refresh=True."""
+    import json as _json
+    from datetime import datetime, timezone
+    if not refresh and CHAT_MODELS_CACHE.exists():
+        try:
+            return _json.loads(CHAT_MODELS_CACHE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    cfg = settings()
+    out = {"checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "models": []}
+    for name in list_models():
+        caps = _show(cfg, name)
+        if caps is not None and "embedding" in caps:
+            out["models"].append({"name": name, "tools": False, "source": "capabilities", "embedding": True})
+            continue
+        if caps is not None:
+            out["models"].append({"name": name, "tools": "tools" in caps, "source": "capabilities",
+                                  "capabilities": caps})
+        else:
+            out["models"].append({"name": name, "tools": _probe_tools(cfg, name), "source": "test tool call"})
+    CHAT_MODELS_CACHE.parent.mkdir(exist_ok=True)
+    CHAT_MODELS_CACHE.write_text(_json.dumps(out, indent=1), encoding="utf-8")
+    return out
+
+
+def capable(model: str, capability: str) -> bool:
+    """Whether a model reports a capability ("thinking", "tools", "vision") in the cached
+    /api/show results. Unknown models count as capable only of what the default model offers."""
+    for m in tool_models().get("models") or []:
+        if m["name"] == model:
+            return capability in (m.get("capabilities") or []) or (capability == "tools" and m.get("tools"))
+    return model == settings()["model_active"]
+
+
 def encode_image(data: bytes) -> str:
     return base64.b64encode(data).decode("ascii")
 

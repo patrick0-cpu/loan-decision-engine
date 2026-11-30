@@ -2,11 +2,18 @@
 
 It never makes or changes a decision. Every number in an answer must come from a tool result
 (the same check as output validation); an answer that fails is shown with a warning, not hidden.
-At most 6 tool calls per question, thinking on. Each tool call writes an audit_log row (actor
-"model", purpose "assistant"); the questions and answers themselves are not stored.
+At most 6 tool calls per question, thinking on. When the model asks for several tools in one
+turn they run at the same time, each with its own database session and a timeout
+(TOOL_TIMEOUT_SECONDS), and their results go back in the order the model asked. Each tool call
+writes an audit_log row (actor "model", purpose "assistant", with its start time and duration);
+the questions and answers themselves are not stored.
 """
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 import numpy as np
@@ -21,6 +28,8 @@ from db import Application, log
 from validation import unsupported_numbers
 
 MAX_TOOL_CALLS = 6
+TOOL_TIMEOUT_SECONDS = 30
+PARALLEL = True  # False runs a turn's tools one after the other (tests compare both)
 
 FLAG_MEANINGS = {
     "INCOME_MISSING": "critical: income is zero, negative or missing, so no ratio can be computed",
@@ -135,7 +144,8 @@ Rules:
 @dataclass
 class Answer:
     text: str
-    tool_calls: list[dict] = field(default_factory=list)
+    tool_calls: list[dict] = field(default_factory=list)  # tool, arguments, asked, ok, seconds, started
+    model: str = ""
     queries: list[dict] = field(default_factory=list)  # query_data results, shown as tables and charts
     unsupported_numbers: list[str] = field(default_factory=list)
     limit_reached: bool = False
@@ -164,46 +174,99 @@ def _ask(question: str, history: list[dict], *, engine, scorer,
     calls: list[dict] = []
     queries: list[dict] = []
     limit = False
+    model = model or llm.active_model()
+    think = llm.capable(model, "thinking")  # a model that can't think rejects think=true
     with Session(engine) as s:
         while True:
-            reply = llm.chat(messages, purpose="assistant", step="assistant", model=model,
-                             tools=None if limit else tools, think=True, session=s,
-                             application_id=context_app_id, tool_calls_so_far=len(calls))
+            try:
+                reply = llm.chat(messages, purpose="assistant", step="assistant", model=model,
+                                 tools=None if limit else tools, think=think, session=s,
+                                 application_id=context_app_id, tool_calls_so_far=len(calls))
+            except llm.LLMError:
+                s.commit()  # the failed call's audit row is kept (rule 12)
+                raise
             messages.append({"role": "assistant", "content": reply.content,
                              **({"tool_calls": reply.tool_calls} if reply.tool_calls else {})})
             if not reply.tool_calls or limit:
                 break
-            for call in reply.tool_calls:
-                if len(calls) >= MAX_TOOL_CALLS:
-                    limit = True
-                    messages.append({"role": "user", "content": "Tool-call limit reached; "
-                                     "answer with what you have."})
-                    break
-                import tracing
-                with tracing.span(f"tool: {(call.get('function') or {}).get('name')}", "TOOL") as tsp:
-                    name, args, result = run_tool(s, call, names, context_app_id, engine, scorer)
-                    tsp.set(**{"tool.name": name, "ok": "error" not in result})
-                calls.append({"tool": name, "arguments": args, "ok": "error" not in result})
+            batch = reply.tool_calls[:max(0, MAX_TOOL_CALLS - len(calls))]
+            if len(batch) < len(reply.tool_calls):
+                limit = True
+            for name, args, result, info in run_tools(s, batch, names, context_app_id, engine, scorer):
+                calls.append({"tool": name, "arguments": args, "asked": asked(args),
+                              "ok": "error" not in result, **info})
                 results.append(result)
                 if name == "query_data" and "error" not in result:
                     queries.append(result)
                 messages.append({"role": "tool", "tool_name": name,
                                  "content": json.dumps(result, default=str)})
+            if limit:
+                messages.append({"role": "user", "content": "Tool-call limit reached; "
+                                 "answer with what you have."})
         s.commit()
     text = reply.content.strip() or "(no answer)"
-    return Answer(text=text, tool_calls=calls, queries=queries,
+    return Answer(text=text, tool_calls=calls, queries=queries, model=reply.model,
                   unsupported_numbers=unsupported_numbers(text, results), limit_reached=limit)
 
 
-def run_tool(session: Session, call: dict, names: set[str], context_app_id: Optional[int],
-             engine, scorer) -> tuple[str, dict, dict]:
-    fn = call.get("function") or {}
-    name, args = fn.get("name"), fn.get("arguments") or {}
+def asked(args: dict) -> str:
+    """A short text of what a tool was asked, for the "tools used" list under an answer."""
+    if not args:
+        return "(no arguments)"
+    text = ", ".join(f"{k}={json.dumps(v, default=str)}" for k, v in args.items())
+    return text if len(text) <= 90 else text[:87] + "..."
+
+
+def run_tools(session: Session, batch: list[dict], names: set[str], context_app_id: Optional[int],
+              engine, scorer) -> list[tuple[str, dict, dict, dict]]:
+    """Run one turn's tool calls at the same time, each in its own session with a timeout; the
+    results come back in the order the model asked. The audit rows are written in that order."""
+    import tracing
+
+    def one(call):
+        started = time.monotonic()
+        at = datetime.now(timezone.utc)
+        with Session(engine) as own, tracing.span(
+                f"tool: {(call.get('function') or {}).get('name')}", "TOOL") as tsp:
+            name, args, result, log_app = execute_tool(own, call, names, context_app_id, scorer)
+            tsp.set(**{"tool.name": name, "ok": "error" not in result})
+        return name, args, result, log_app, at, round(time.monotonic() - started, 3)
+
+    out = []
+    with ThreadPoolExecutor(max_workers=max(1, len(batch)) if PARALLEL else 1) as pool:
+        futures = [pool.submit(one, c) for c in batch]
+        for call, fut in zip(batch, futures):
+            try:
+                name, args, result, log_app, at, secs = fut.result(timeout=TOOL_TIMEOUT_SECONDS)
+            except FutureTimeout:
+                fn = call.get("function") or {}
+                name, args, log_app = str(fn.get("name")), _args(fn), None
+                result = {"error": f"the tool didn't answer within {TOOL_TIMEOUT_SECONDS} s"}
+                at, secs = datetime.now(timezone.utc), float(TOOL_TIMEOUT_SECONDS)
+            info = {"started": at.isoformat(timespec="milliseconds"), "seconds": secs}
+            log(session, "assistant", "model", f"tool call: {name}", log_app, purpose="assistant",
+                tool=name, arguments=args, ok="error" not in result, started_at=info["started"],
+                duration_seconds=secs, parallel=len(batch))
+            out.append((name, args, result, info))
+    return out
+
+
+def _args(fn: dict) -> dict:
+    args = fn.get("arguments") or {}
     if isinstance(args, str):
         try:
             args = json.loads(args)
         except ValueError:
             args = {}
+    return args if isinstance(args, dict) else {}
+
+
+def execute_tool(session: Session, call: dict, names: set[str], context_app_id: Optional[int],
+                 scorer) -> tuple[str, dict, dict, Optional[int]]:
+    """One tool call in its own session. Returns (name, arguments, result, application id for
+    the audit row)."""
+    fn = call.get("function") or {}
+    name, args = fn.get("name"), _args(fn)
     result: dict
     if name not in names:
         result = {"error": f"Unknown tool {name!r}."}
@@ -225,9 +288,7 @@ def run_tool(session: Session, call: dict, names: set[str], context_app_id: Opti
         result = explain_feature(scorer, args.get("feature"))
     else:
         result = get_rules()
-    log(session, "assistant", "model", f"tool call: {name}",
-        context_app_id if context_app_id is not None else (
-            args.get("application_id") if isinstance(args.get("application_id"), int)
-            and session.get(Application, args.get("application_id")) else None),
-        purpose="assistant", tool=name, arguments=args, ok="error" not in result)
-    return str(name), args, result
+    log_app = context_app_id if context_app_id is not None else (
+        args.get("application_id") if isinstance(args.get("application_id"), int)
+        and session.get(Application, args.get("application_id")) else None)
+    return str(name), args, result, log_app

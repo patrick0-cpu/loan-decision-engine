@@ -5,7 +5,7 @@ import streamlit as st
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from shared import engine, format_probability, page_layout
+from shared import engine, format_probability, id_table, page_layout
 
 st.set_page_config(page_title="Operations", page_icon="🛠️", layout="wide")
 page_layout()
@@ -191,7 +191,7 @@ def record(type_, payload, app_id=None, msg=""):
         return
     events.record(engine(), events.new_event_id("ops"), type_, "dashboard",
                   dict(payload, officer=who), application_id=app_id, actor=f"human:{who}")
-    st.session_state["ops_message"] = msg + " The worker applies it on its next cycle."
+    st.session_state["ops_message"] = msg + (" The supervisor applies it within a second." if type_.startswith("workers_") else " The worker applies it on its next cycle.")
     st.rerun()
 
 
@@ -221,9 +221,62 @@ with i3:
     else:
         st.caption("No failed actions.")
 
+# ------------------------------------------------------------------ workers
+st.subheader("Workers")
+import time as _time  # noqa: E402
+
+with Session(engine()) as s:
+    _row = s.get(Control, "supervisor_state")
+    _state = dict(_row.value) if _row and _row.value else None
+_live = bool(_state and not _state.get("stopped") and _time.time() - _state.get("heartbeat", 0) < 10)
+if not _live:
+    st.info("The supervisor isn't running (start the system with `python run.py`). Controls are "
+            "recorded and applied when it starts.")
+_plan = (_state or {}).get("plan") or {}
+_res = _plan.get("resources") or {}
+if _live:
+    _wk = pd.DataFrame([{"Worker": w["id"], "Pid": w["pid"], "Role": "permanent" if w["role"] == "main"
+                         else "application", "Application": w.get("application_id") or "",
+                         "Event": w.get("event_id") or "", "Started": w["started"]}
+                        for w in _state.get("workers") or []])
+    id_table(_wk, ["Worker", "Pid", "Application", "Event"])
+w1, w2, w3, w4 = st.columns(4)
+w1.metric("Current limit", _plan.get("limit", "–"), help=_plan.get("limit_reason"))
+w2.metric("Auto limit", (_plan.get("auto") or {}).get("limit", "–"),
+          help=f"min(cpu {(_plan.get('auto') or {}).get('cpu_term')}, memory "
+               f"{(_plan.get('auto') or {}).get('mem_term')})")
+w3.metric("Suggested", _plan.get("suggested", "–"))
+w4.metric("Starting new workers", "paused" if (_state or {}).get("paused") else "allowed")
+if _plan:
+    st.caption(f"Suggested: {_plan.get('suggested_reason')}. Resources found: {_res.get('cores')} cores, "
+               f"{_res.get('memory_available_gb')} of {_res.get('memory_total_gb')} GB memory free, "
+               f"GPU {_res.get('gpu') or 'none'}"
+               + (f" ({_res.get('gpu_memory_free_mb')} of {_res.get('gpu_memory_total_mb')} MB free)"
+                  if _res.get('gpu') else "")
+               + f"; Kev serves {_plan.get('kev_slots')} request(s) at once ({_plan.get('kev_slots_source')}); "
+               f"Kev share {_plan.get('kev_share')} ({_plan.get('kev_share_source') or 'not measured'}).")
+c_lim, c_btn, c_pause = st.columns([2, 1, 1])
+with c_lim:
+    new_limit = st.number_input("New limit (application workers)", min_value=1, max_value=64,
+                                value=int(_plan.get("limit") or 1), step=1, key="workers-limit")
+with c_btn:
+    st.write("")
+    if st.button("Set limit"):
+        record("workers_limit", {"limit": int(new_limit)}, None, f"Limit {int(new_limit)} recorded.")
+with c_pause:
+    st.write("")
+    if (_state or {}).get("paused"):
+        if st.button("Resume starting workers"):
+            record("workers_resume", {}, None, "Resume recorded.")
+    elif st.button("Pause starting workers"):
+        record("workers_pause", {}, None, "Pause recorded.")
+st.caption("Lowering the limit or pausing never stops a worker mid-application: running workers "
+           "finish their application, and no new one starts beyond the limit. The supervisor "
+           "applies these controls (they need your name above).")
+
 if error_rows:
     st.subheader("Recent errors and rejections")
-    st.dataframe(pd.DataFrame(error_rows), hide_index=True, width="stretch")
+    id_table(pd.DataFrame(error_rows), ["Case"])
 
 # ------------------------------------------------------------------ run timeline
 st.subheader("Run timeline")
@@ -247,10 +300,10 @@ else:
             entries = (timeline.build_all(s, app_id) if run_id is None
                        else timeline.build(s, app_id, run_id))
         st.plotly_chart(timeline_chart.figure(entries), width="stretch", key="tl-chart")
-        st.dataframe(pd.DataFrame([{
+        id_table(pd.DataFrame([{
             "Start (UTC)": f"{e.start:%H:%M:%S.%f}"[:-3], "Kind": e.kind, "What": e.name,
             "Status": e.status, "Duration (s)": e.duration, "Detail": e.detail} for e in entries]),
-            hide_index=True, width="stretch")
+            [])
 
 
 # ------------------------------------------------------------------ receiver
@@ -265,7 +318,7 @@ def receiver_view():
     c2.metric("Notices sent", e["notices_sent"])
     c3.metric("Repeated keys (no second effect)", e["repeated_keys"])
     if e["rows"]:
-        st.dataframe(pd.DataFrame(e["rows"]), hide_index=True, width="stretch")
+        id_table(pd.DataFrame(e["rows"]))
     else:
         st.info("The receiver hasn't processed anything yet.")
 

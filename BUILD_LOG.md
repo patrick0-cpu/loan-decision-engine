@@ -110,3 +110,152 @@ never committed. Every test below runs on a copy of `loans.db` in a temp folder 
   call left to remove.
 - Problems: none.
 
+## Part C. Worker swarm
+
+### C1. Workers on demand, limited by resources — ✅ Done
+- Test: in the Part C run (below) the supervisor started application workers only while
+  applications waited (`worker-1 started (pid …): 5 application(s) waiting, 1 of at most 2
+  application workers`), each took the next application, and exited when none was left (`worker-2
+  exited (code 0)`); worker ids are on the claimed events (`events.worker_id`). Resources found:
+  32 cores, 15.63 GB, about 1 GB free, RTX 4070 Laptop GPU (8,188 MB, under 1 GB free); auto limit
+  1 (`min(cpu 30, memory 0)`); Kev `total_slots` 4; Kev share 0.85 (median of the 10
+  per-application rows of the 2026-11-30 cost run, then of the runs in `audit_log`).
+- Changes: new `resources.py` (measure, `auto_limit`, `configured_limit`, `kev_slots`,
+  `kev_share_from_audit`, `kev_share_from_cost_model`, `suggest`, `plan`); `run.py` (on-demand
+  application workers, `max_workers` per event, stop files for extra workers, published state in
+  `controls.supervisor_state`); `worker.py` (`--role main|app`, `--id`); `events.py`
+  (`APPLICATION_TYPES`, `SUPERVISOR_TYPES`, `claim_next(only, exclude, worker_id)`,
+  `pending_count`, `release`); `db.py` (`events.worker_id`, added by `ALTER TABLE ADD COLUMN`).
+- README sections changed: "Events and the worker" (new "Workers" with both formulas).
+- Decisions:
+  - Memory reserve 1 GB (Streamlit measured at about 0.1 GB, an idle worker at 0.12 GB); memory
+    per worker 0.5 GB until the supervisor has measured a working application worker's peak.
+  - The GPU enters the limit through the CPU term (halved without a GPU), since workers only queue
+    requests to Kev and d1.
+  - `kev_share` falls back to the newest `cost_model.json` with per-application rows. The
+    2026-11-04 file the spec names has only aggregates, so its runs without shadow mode can't be
+    separated; the 2026-11-30 cost run (no shadow mode) added the per-application rows.
+  - The automatic limit on this computer is 1 (about 1 GB free); the tests set
+    `WORKERS_LIMIT=3`, which the spec allows as an override.
+- Problems: none in C1.
+
+### C2. Several workers on SQLite — ✅ Done
+- Test (database copy, `WORKERS_LIMIT=3`, so suggested 2): the 5 `test_profiles/doc_check/`
+  applications with 2 workers: every event processed exactly once (status done, 1 attempt, one
+  application per event), no "database is locked" in the terminal, at most 2 application workers
+  at once, and the same statuses, recommendations and flags as the rerun with 1 worker (T1, T2, T5
+  approve; T3, T4 refer; all `in_review`).
+- Changes: `bulk.py` (see C4).
+- README sections changed: "Events and the worker" ("Workers").
+- Decisions: none.
+- Problems: the first run failed with "database is locked" when pressing Start: `bulk.start` held
+  its write transaction open while `events.record` wrote on a second connection. Each write is now
+  its own short transaction (record the event, then mark the row). A harness bug (a query helper
+  that never closed its connections) also had to be fixed.
+
+### C3. Control from the dashboard and the CLI — ✅ Done
+- Test (third run, 5 applications with 3 workers selected): `python workers.py limit 1` at 3 s,
+  the Operations page's "Pause starting workers" at 6 s, "Resume starting workers" once both
+  running workers had finished their application and exited: running workers were marked "will
+  exit after its current application (paused)"; no worker started while paused; after the resume
+  `worker-6 started … 1 of at most 1`; all 5 events done once. The five controls appear in
+  `audit_log` (step `workers`).
+- Changes: `app/pages/6_Operations.py` ("Workers" section), new `workers.py`, `run.py`
+  (`apply_controls`).
+- README sections changed: "Setup" (`workers.py`), "Events and the worker".
+- Decisions: worker controls are new event types the supervisor claims itself; the page and the
+  CLI only record them (rule 16). The name typed on the Operations page goes into the audit row.
+- Problems: none.
+
+### C4. Bulk intake — ✅ Done
+- Test (database copy, AppTest on page 3): `test_profiles/doc_check/` as a zip plus a set with a
+  missing document (made in the temp folder) and a repeated `event_id`: the tab showed 7 rows (5
+  valid, `doccheck-missing-doc` invalid with "bank statement file MISSING.pdf is missing",
+  `doccheck-T1` duplicate) and no event existed. 2 workers selected, Start: 5 events with
+  `max_workers` 2, all processed, never more than 2 application workers, every status in the table
+  matching the database. "Open case" set `open_case` to the right application for every case, and
+  page 4 then preselected it ("#2: Blake Moreno (test T2) · Review the recommendation"). "Run
+  again" for the batch (1 worker): 5 new applications (`doccheck-T1-run2` to `doccheck-T5-run2`)
+  with the same results; the first 5 unchanged.
+- Changes: new `bulk.py`, new `app/bulk_tab.py`, `app/pages/3_Score_an_applicant.py` (two tabs,
+  the bulk tab rendered first so the form tab's `st.stop()` can't hide it), `db.py`
+  (`staged_applications`), `settings.py` (`staging_dir`), `worker.py` (links the staged row to its
+  application), `.gitignore` (`staging/`, `reports/`, `mlflow/`, `mlruns/`).
+- README sections changed: "Events and the worker" (new "Bulk intake"), the file tree.
+- Decisions: staged sets live in their own table and folder and create no event until Start.
+  Streamlit's AppTest can't drive a file upload, so the test stages through `bulk.stage` (what the
+  upload button calls) and drives everything else on the page. The page-switch call itself can't
+  run inside AppTest (it runs page 3 as the main script); the test checks the state it sets and
+  page 4's preselection.
+- Problems: two rows had the same label in the "one application" picker (a set and its
+  duplicate), which hid the valid row's "Open case" button; labels now carry the row's state.
+
+## Part D. Chat assistant
+
+### D1. Right sidebar on every page — ✅ Done
+- Test (real browser on a database copy): a question asked on Home, then "Portfolio overview"
+  opened from the navigation: the question and answer were still in the panel. Every page calls
+  `page_layout()`.
+- Changes: `app/shared.py` (panel in a keyed container, sticky).
+- README sections changed: "Decision modes, Kev and the assistant's tools" ("The chat panel").
+- Decisions: the panel already rendered in a right-hand column on every page; it is now sticky.
+- Problems: none.
+
+### D2. Async tool calling — ✅ Done
+- Test (database copy, S01 scored): "For application 1: what is the stored recommendation, and
+  what is the stored risk score?" asked with the tools concurrent and then sequential: both turns
+  called `get_recommendation` and `score_risk`; concurrent runs overlapped (started 2 ms apart),
+  sequential ones didn't; the answers were identical; each audit row has `started_at`,
+  `duration_seconds` and `parallel: 2`.
+- Changes: `assistant.py` (`run_tools` with a thread pool, one session per tool, a 30 s timeout
+  each, results and audit rows in the order asked; `execute_tool`; a `PARALLEL` switch for the
+  test).
+- README sections changed: "The chat panel".
+- Decisions: the tool-call limit counts a turn's calls before they start, so a turn never goes
+  past 6.
+- Problems: the tools here take milliseconds, so the overlap is small; it is measured, not
+  assumed.
+
+### D3. Tools used — ✅ Done
+- Test: the AppTest chat turn shows, under the answer, the model and each tool with what it was
+  asked, its seconds and success (`query_data: source="applications", metric="count", … · 0.00 s`).
+- Changes: `app/shared.py` (`show_tools_used`), `assistant.py` (`asked`, timing per call,
+  `Answer.model`).
+- README sections changed: "The chat panel".
+- Decisions: the list sits in a collapsed "Tools used (n)" expander, so long answers stay readable.
+- Problems: none.
+
+### D4. Choosing the chat model — ✅ Done
+- Test: `/api/tags` lists 20 models; `/api/show` reports capabilities for 18; `qwq:32b` and
+  `embeddinggemma:latest` report none and failed the test tool call. Chips: 13 models, exactly the
+  server's tool-capable list; the other 7 (`gemma3:27b`, `gemma3:latest`, `qwq:32b` and 4
+  embedding models) never appear. Switching the chip to `llama3.1:latest` and asking put
+  `"model": "llama3.1:latest"` in the next `llm call: assistant` audit row, and the tools-used list
+  showed it. Browser: 13 chips with colored borders and uppercase labels; the selected chip filled
+  (dark-theme screenshot); dots on the loaded models.
+- Changes: `llm.py` (`tool_models` with the dated cache, `_show`, `_probe_tools`, `capable`),
+  `app/shared.py` (`model_chips`, chip CSS), `assistant.py` (thinking only for models that report
+  it).
+- README sections changed: "The chat panel".
+- Decisions: chips use `st.pills` with per-chip CSS; the "loaded" dot is part of the label. The
+  dashboard caches the list for an hour; `run.py` refreshes it at startup.
+- Problems: the test found two real bugs. (1) The assistant always asked for thinking, and
+  `qwen2.5:32b` rejected the call (HTTP 400 "does not support thinking"); thinking is now sent only
+  to models that report it. (2) A failed chat call's audit row was lost, because the assistant's
+  session was never committed when the call raised; it is now committed first (rule 12). The
+  selected chip's CSS first targeted the wrong attribute; Streamlit marks it
+  `aria-checked="true"`.
+
+### D5. Identifiers in Courier New — ⚠️ Done with issues
+- Test: browser screenshots: inline identifiers (code) in Courier New; HTML tables with the id
+  columns in Courier New and names in the normal font.
+- Changes: `app/shared.py` (`id_table`, CSS for `code` and `.mono`), used for the bulk intake
+  table, the workers list, approvals, outbox, receiver effects, recent errors and the run
+  timeline.
+- README sections changed: "The chat panel".
+- Decisions: `st.dataframe` draws its cells on a canvas with one font (a pandas Styler font was
+  checked and ignored), so read-only identifier tables render as HTML.
+- Problems: the interactive grids that need row selection (the monitor's case list, page 4's
+  queue) and the audit log page stay `st.dataframe`, so their identifiers are in the grid's font.
+  Listed under "Waiting for the user".
+

@@ -164,6 +164,9 @@ def handle_application_submitted(engine, ev: Event) -> Optional[int]:
     app_id, missing = start_application(p.get("form") or {}, files, engine=engine,
                                         applicant_id=p.get("applicant_id"),
                                         source_event_id=ev.event_id)
+    if p.get("staged_id"):  # bulk intake: the staged row shows the application id
+        import bulk
+        bulk.link_application(engine, p["staged_id"], app_id)
     if not missing:
         try:
             continue_application(app_id, engine=engine, scorer=_scorer(), model=model,

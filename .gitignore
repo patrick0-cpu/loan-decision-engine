@@ -15,3 +15,7 @@ phoenix_data/
 !eval/results/**/ratings/*.csv
 eval/results/**/case_summaries/
 .run/
+staging/
+reports/
+mlflow/
+mlruns/

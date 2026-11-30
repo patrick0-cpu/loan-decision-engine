@@ -390,6 +390,27 @@ class Event(Base):
     worker_id: Mapped[Optional[str]] = mapped_column(String(40))  # the worker that claimed it
 
 
+class StagedApplication(Base):
+    """An application set uploaded on page 3's bulk intake, waiting for Start (or started). Staging
+    creates no application and no event; rows and files are removed only by "Clear batch"."""
+    __tablename__ = "staged_applications"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    batch_id: Mapped[str] = mapped_column(String(40), index=True)
+    base_event_id: Mapped[str] = mapped_column(String(120))     # the event_id in the set's JSON
+    run_number: Mapped[int] = mapped_column(Integer, default=1)  # "Run again" makes run 2, 3, ...
+    event_id: Mapped[str] = mapped_column(String(140))          # base, or <base>-run<N>
+    full_name: Mapped[Optional[str]] = mapped_column(String(200))
+    form: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    documents: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # slot -> staged path
+    problems: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(20), default="staged")  # staged, invalid, duplicate, submitted
+    max_workers: Mapped[Optional[int]] = mapped_column(Integer)
+    application_id: Mapped[Optional[int]] = mapped_column(ForeignKey("applications.id"))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    submitted_at: Mapped[Optional[datetime]] = mapped_column(UTCDateTime)
+
+
 class Snapshot(Base):
     """The shared facts of one run (after the EBM score). Both decision modes read only this."""
     __tablename__ = "snapshots"
