@@ -3,26 +3,24 @@
 This documents the chat models on the school server. It changes no model choice: `qwen3.5:35b`
 stays the default chat model and the vision fallback, and Kev 4B stays the decision model.
 
-## Published score against cost
-
-![Artificial Analysis Intelligence Index against the lowest OpenRouter price](benchmarks.png)
+## Published score and price
 
 **Score:** the Artificial Analysis Intelligence Index, as written in the article "Sub-32B Open
 Weights" (https://artificialanalysis.ai/articles/sub-32b-open-weights, dated 2026-04-13, looked up
 2026-11-30). It is the one public source found that states a score for more than one of these
 models on the same index; the article names no index version, and two of its three scores are
-written as approximate ("~24"). **Cost (x axis):** the average of the lowest listed input price
+written as approximate ("~24"). **Cost:** the average of the lowest listed input price
 and the lowest listed output price per million tokens among the providers OpenRouter lists for the
 same model (https://openrouter.ai/api/v1/models/<id>/endpoints, looked up 2026-11-30; the
 figures are in `eval/prices/openrouter_chat_models_2026-11-30.json`).
 
-| Model here | Size (school server) | Score | Score as published | OpenRouter model | Lowest input / output (USD per M) | x |
+| Model here | Size (school server) | Score | Score as published | OpenRouter model | Lowest input / output (USD per M) | Average (USD per M) |
 |---|---|---|---|---|---|---|
 | `qwen3.5:35b` | 36.0B MoE, Q4_K_M | 37 | Qwen3.5 35B A3B (Reasoning): 37 | `qwen/qwen3.5-35b-a3b` (7 providers) | 0.065 / 0.75 | 0.4075 |
 | `gpt-oss:20b` | 20.9B, MXFP4 | ~24 | gpt-oss-20B (high): "~24" | `openai/gpt-oss-20b` (11 providers) | 0.017 / 0.085 | 0.051 |
 | `nemotron-3-nano:latest` | 31.6B MoE, Q4_K_M | ~24 | NVIDIA Nemotron 3 Nano 30B A3B (Reasoning): "~24" | `nvidia/nemotron-3-nano-30b-a3b` (1 provider) | 0.06 / 0.24 | 0.15 |
 
-**Not plotted** (no score from that source, or no OpenRouter listing of the same model):
+**Other models** (no score from that source, or no OpenRouter listing of the same model):
 
 | Model here | Size | Published score | OpenRouter price (lowest input / output) |
 |---|---|---|---|
